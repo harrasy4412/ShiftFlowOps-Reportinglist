@@ -12,10 +12,19 @@ if (process.argv.includes('build')) {
 
 function buildStaticHtml(hasCssFile: boolean): string {
   const raw = fs.readFileSync(path.resolve(rootDir, 'app.html'), 'utf8');
-  let html = raw.replace(
-    '<script type="module" src="/src/main.tsx"></script>',
-    '<script defer src="./site-assets/app.js"></script>'
-  );
+  let html = raw
+    .replace(
+      '<script src="./site-assets/xlsx.min.js"></script>',
+      '<script defer src="./site-assets/xlsx.min.js"></script>'
+    )
+    .replace(
+      '<script src="./site-assets/history-data.js"></script>',
+      '<script defer src="./site-assets/history-data.js"></script>'
+    )
+    .replace(
+      '<script type="module" src="/src/main.tsx"></script>',
+      '<script defer src="./site-assets/app.js"></script>'
+    );
   if (hasCssFile) {
     html = html.replace(
       '</head>',

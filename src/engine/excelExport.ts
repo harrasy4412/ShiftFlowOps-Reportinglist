@@ -1,6 +1,25 @@
-import XLSX, { CellObject, CellStyle, Range, WorkSheet } from 'xlsx-js-style';
+import type { CellObject, CellStyle, Range, WorkBook, WorkSheet } from 'xlsx-js-style';
 import { GeneratedRun, RoleType } from '../types/reporting';
 import { engDateFull, minToShortText, minToText } from './timeUtils';
+
+interface XlsxRuntime {
+  utils: {
+    book_new(): WorkBook;
+    encode_cell(cell: { r: number; c: number }): string;
+    encode_range(range: Range): string;
+    book_append_sheet(wb: WorkBook, ws: WorkSheet, name: string): void;
+    aoa_to_sheet(data: Array<Array<string | number>>): WorkSheet;
+  };
+  writeFile(wb: WorkBook, filename: string): unknown;
+}
+
+function getXlsx(): XlsxRuntime {
+  const g = globalThis as unknown as { XLSX?: XlsxRuntime };
+  if (!g.XLSX) {
+    throw new Error('Excel styling engine (XLSX) is not loaded.');
+  }
+  return g.XLSX;
+}
 
 const THIN_BLACK = { style: 'thin' as const, color: { rgb: '000000' } };
 
@@ -49,7 +68,7 @@ function setCell(
   value: string | number,
   style: CellStyle
 ): void {
-  const addr = XLSX.utils.encode_cell({ r, c });
+  const addr = getXlsx().utils.encode_cell({ r, c });
   const cell: CellObject =
     typeof value === 'number'
       ? { v: value, t: 'n', s: style }
@@ -66,6 +85,7 @@ function styleRange(
   style: CellStyle,
   topLeftValue?: string | number
 ): void {
+  const XLSX = getXlsx();
   for (let r = r1; r <= r2; r += 1) {
     for (let c = c1; c <= c2; c += 1) {
       const addr = XLSX.utils.encode_cell({ r, c });
@@ -152,6 +172,7 @@ function estimateLines(text: string, colWidth: number): number {
 }
 
 export function exportDistributionListToExcel(run: GeneratedRun): void {
+  const XLSX = getXlsx();
   const wb = XLSX.utils.book_new();
   const ws: WorkSheet = {};
   const merges: Range[] = [];

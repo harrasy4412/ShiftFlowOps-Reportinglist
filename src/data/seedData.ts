@@ -1,4 +1,3 @@
-import importedHistoryCompact from './importedHistoryCompact.json';
 import importedMasterJson from './importedMaster.json';
 import {
   ConnectionQuality,
@@ -170,7 +169,11 @@ type CompactHistoryRow = [
 ];
 
 export function buildSeedHistory(): HistoryEntry[] {
-  return (importedHistoryCompact as CompactHistoryRow[]).map((r) => ({
+  const preloaded = (
+    globalThis as unknown as { __SHIFTFLOW_HISTORY__?: CompactHistoryRow[] }
+  ).__SHIFTFLOW_HISTORY__;
+  const rows = Array.isArray(preloaded) ? preloaded : [];
+  return rows.map((r) => ({
     uid: r[0],
     date: r[1],
     shift: r[2] === 1 ? 'Night' : 'Day',

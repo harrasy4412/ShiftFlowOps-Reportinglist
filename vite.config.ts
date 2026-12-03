@@ -6,6 +6,9 @@ import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+if (process.argv.includes('build')) {
+  process.env.NODE_ENV = 'production';
+}
 
 function buildStaticHtml(hasCssFile: boolean): string {
   const raw = fs.readFileSync(path.resolve(rootDir, 'app.html'), 'utf8');

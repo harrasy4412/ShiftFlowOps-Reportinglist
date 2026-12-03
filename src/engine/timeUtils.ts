@@ -78,7 +78,7 @@ export function engDateFull(iso: string): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
   const wd = weekdayMon1(iso);
-  return `${dn[wd - 1]}, ${mn[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  return `${dn[wd - 1]}, ${mn[d.getMonth()]} ${String(d.getDate()).padStart(2, '0')}, ${d.getFullYear()}`;
 }
 
 export function formatDisplayDate(iso: string): string {

@@ -207,9 +207,13 @@ export function exportDistributionListToExcel(run: GeneratedRun): void {
     border: true,
   });
 
-  while (p < run.personWorkloads.length) {
-    const grp = run.personWorkloads[p].group;
-    const { bg, fg } = getGroupColors(run.personWorkloads[p].role, grp);
+  const summaryWorkloads = run.personWorkloads.filter(
+    (pw) => !(pw.role === 'SPECIAL' && pw.reportCount === 0 && pw.assignedLoad === 0)
+  );
+
+  while (p < summaryWorkloads.length) {
+    const grp = summaryWorkloads[p].group;
+    const { bg, fg } = getGroupColors(summaryWorkloads[p].role, grp);
     const groupCellStyle = makeStyle({
       bg,
       fg,
@@ -221,8 +225,8 @@ export function exportDistributionListToExcel(run: GeneratedRun): void {
 
     const blockStart = curRow;
     let j = p;
-    while (j < run.personWorkloads.length && run.personWorkloads[j].group === grp) {
-      const pw = run.personWorkloads[j];
+    while (j < summaryWorkloads.length && summaryWorkloads[j].group === grp) {
+      const pw = summaryWorkloads[j];
       setCell(ws, curRow, 3, pw.positionName, groupCellStyle);
       setCell(ws, curRow, 4, pw.displayName, whiteCellStyle);
       setCell(ws, curRow, 5, Number(pw.assignedLoad.toFixed(2)), whiteCellStyle);

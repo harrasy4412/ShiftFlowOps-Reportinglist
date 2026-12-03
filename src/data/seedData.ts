@@ -1,7 +1,9 @@
-import importedHistoryJson from './importedHistory.json';
+import importedHistoryCompact from './importedHistoryCompact.json';
 import importedMasterJson from './importedMaster.json';
 import {
+  ConnectionQuality,
   HistoryEntry,
+  HistoryReportType,
   MasterReport,
   MatrixSettings,
   PersonnelPosition,
@@ -148,8 +150,44 @@ export const SEED_ROSTER: RosterEntry[] = SEED_PERSONNEL.map((p) => ({
   nightName: NIGHT_ROSTER_DEFAULTS[p.code] || '',
 }));
 
+type CompactHistoryRow = [
+  string,
+  string,
+  number,
+  string,
+  string,
+  string,
+  string,
+  string,
+  number | null,
+  string,
+  HistoryReportType,
+  number,
+  1 | 2 | 3 | 4,
+  ConnectionQuality,
+  1 | 2 | 3,
+  string,
+];
+
 export function buildSeedHistory(): HistoryEntry[] {
-  return (importedHistoryJson as HistoryEntry[]).map((row) => ({ ...row }));
+  return (importedHistoryCompact as CompactHistoryRow[]).map((r) => ({
+    uid: r[0],
+    date: r[1],
+    shift: r[2] === 1 ? 'Night' : 'Day',
+    position: r[3],
+    site: r[4],
+    sensor: r[5],
+    start: r[6],
+    finished: r[7],
+    timeOverrideMin: r[8],
+    emailSent: r[9],
+    reportType: r[10],
+    status: r[11] === 1 ? 'Unable' : 'Done',
+    eventTrend: r[12],
+    connection: r[13],
+    difficulty: r[14],
+    remark: r[15],
+  }));
 }
 
 export interface TutorialSection {

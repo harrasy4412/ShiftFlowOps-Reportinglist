@@ -249,8 +249,13 @@ export function useReportingStore() {
       matrixSummary
     );
     setState((prev) => ({ ...prev, lastRun: synced }));
-    exportDistributionListToExcel(synced);
-    notify('success', `Exported Distribution_List_${synced.shiftTitle}_${synced.shiftDate}.xlsx`);
+    try {
+      exportDistributionListToExcel(synced);
+      notify('success', `Exported Distribution_List_${synced.shiftTitle}_${synced.shiftDate}.xlsx`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to export Excel workbook.';
+      notify('warning', msg);
+    }
   }, [state.lastRun, state.settings, matrixSummary, notify]);
 
   const resetAllSampleData = useCallback(() => {

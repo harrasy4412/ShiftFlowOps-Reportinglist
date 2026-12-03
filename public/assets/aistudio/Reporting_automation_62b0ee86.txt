@@ -1,0 +1,3838 @@
+Option Explicit
+'==============================================================================
+'  MODULE 1 - REPORTING LIST AUTOMATION v2.2 COMPLETE (hard deadline + working-window eligibility, day/night shift, positions, roster, export)
+'  Import this whole .bas file into a NEW standard module. Remove/disable the previous module version first to avoid duplicate procedure names.
+'  First macro to run: SetupReportingSystem
+'==============================================================================
+
+'------------------------------ sheet / table names ---------------------------
+Private Const SH_MASTER As String = "01_MASTER_REPORT"
+Private Const SH_PERSON As String = "02_PERSONNEL"
+Private Const SH_INPUT As String = "03_DAILY_INPUT"
+Private Const SH_POOL As String = "04_REPORT_POOL"
+Private Const SH_ASSIGN As String = "05_ASSIGNMENT"
+Private Const SH_FINAL As String = "06_FINAL_LIST"
+Private Const SH_DASH As String = "07_DASHBOARD"
+Private Const SH_SET As String = "08_SETTINGS"
+Private Const SH_TUT As String = "00_TUTORIAL"
+Private Const SH_HIST As String = "09_HISTORY"
+Private Const SH_MATRIX As String = "10_LOAD_MATRIX"
+
+Private Const TBL_MASTER As String = "tblMaster"
+Private Const TBL_PERSON As String = "tblPersonnel"
+Private Const TBL_ROSTER As String = "tblRoster"
+Private Const TBL_HIST As String = "tblHistory"
+Private Const HDR_MATRIX As Long = 15
+Private Const MAT_FIRST As Long = 16
+Private Const MAT_LAST As Long = 415
+Private Const TBL_SET As String = "tblSettings"
+
+Private Const HDR_POOL As Long = 3      'header row of 04_REPORT_POOL
+Private Const HDR_ASSIGN As Long = 3    'header row of 05_ASSIGNMENT
+Private Const HDR_FINAL As Long = 4     'header row of 06_FINAL_LIST
+Private Const FINAL_COLS As Long = 14
+
+'------------------------------ data structures --------------------------------
+Private Type TSettings
+    ShiftMax As Double
+    OdMaxLoad As Double
+    HybridMax As Double
+    MiddayMax As Double
+    DayStart As Long
+    NightStart As Long
+    BiweeklyRef As Date
+    RolePenalty As Double
+    MinPerLoad As Double
+    WindowMin As Long
+    WTotal As Double
+    WDeadline As Double
+    WCount As Double
+    ContPenalty As Double
+    CapPenalty As Double
+    DeadlinePenalty As Double
+    maxPasses As Long
+    WarnUtilPct As Double
+    ConcWarnLoad As Double
+    Cutoff1 As Long
+    Cutoff2 As Long
+    MinGapMin As Long
+    GapPenalty As Double
+    EndPenalty As Double
+    ReoptPasses As Long
+    LoadHist As Boolean
+    LoadScale As Double
+    WHard As Double
+    HardPrefType As String
+    HardPrefWeight As Double
+End Type
+
+Private Type TPerson
+    PID As String
+    PName As String
+    role As String
+    MaxLoad As Double
+    StartMin As Long
+    Group As String
+    PosName As String
+    Person As String
+    EndMin As Long
+    LoadBias As Double
+End Type
+
+Private Type TReport
+    id As String
+    site As String
+    radar As String
+    RptName As String
+    freq As String
+    DeadlineMin As Long
+    LoadVal As Double
+    PrefTxt As String
+    PrefRole As String
+    PrefWeight As Double
+    fixedTo As String
+    Note As String
+    addNote As String
+    HardScore As Double
+    IsHard As Boolean
+    AsgName As String
+    AsgType As String
+End Type
+
+'------------------------------ module level state -----------------------------
+Private cfg As TSettings
+Private mP() As TPerson          'today's working personnel (1..mNP)
+Private mNP As Long
+Private mR() As TReport          'today's report pool, sorted by deadline (1..mNR)
+Private mNR As Long
+Private mAssign() As Long        'report index -> person index (0 = unassigned)
+Private mType() As String        'AUTO / MANUAL
+Private mScore() As Double
+Private mDone() As Long          'projected completion (minutes) per report
+Private mLateMin() As Long       'minutes late per report (0 = on time)
+Private mLoad() As Double        'per person: total load
+Private mEarly1() As Double      'per person: load due by cutoff 1
+Private mEarly2() As Double      'per person: load due by cutoff 2
+Private mCnt() As Long           'per person: number of reports
+Private mLastDone() As Long      'per person: projected finish (minutes)
+Private mPCrit() As Boolean
+Private mPWarn() As Boolean
+Private mScrDl() As Long         'scratch arrays used by PersonCostEx
+Private mScrLd() As Double
+Private mScrSite() As String
+Private mWCat() As String        'warnings
+Private mWSev() As String
+Private mWMsg() As String
+Private mNW As Long
+Private mStaticCount As Long     'warnings created while building pool/personnel
+Private mSelDate As Date
+Private mIsNight As Boolean       'True = nightshift (18:00-06:00)
+Private mRecalcOK As Boolean
+Private mTR As Long              'row counter of the tutorial sheet
+Private mStep As String          'last setup step (shown if Setup fails)
+Private mMatId() As String       'cache of 10_LOAD_MATRIX (Report_ID, Applied_Load, hard score / flag)
+Private mMatLoad() As Double
+Private mMatHS() As Double
+Private mMatHard() As Boolean
+Private mMatN As Long
+Private mSilent As Boolean
+
+'==============================================================================
+'  PUBLIC ENTRY POINTS (assigned to the buttons)
+'==============================================================================
+Public Sub GenerateReportingList()
+    If Not SheetExists(SH_SET) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    If ManualOverridesExist() Then
+        If MsgBox("Manual overrides exist in the current list." & vbCrLf & _
+                  "Generating a new list will discard them. Continue?", _
+                  vbYesNo + vbQuestion, "Generate Reporting List") <> vbYes Then Exit Sub
+    End If
+    RunGeneration
+End Sub
+
+Public Sub ResetAutoAssignment()
+    If Not SheetExists(SH_SET) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    If MsgBox("RESET AUTO ASSIGNMENT removes ALL manual overrides and builds a" & vbCrLf & _
+              "completely new automatic assignment from the values on 03_DAILY_INPUT." & _
+              vbCrLf & vbCrLf & "Continue?", vbYesNo + vbQuestion, "Reset Auto Assignment") <> vbYes Then Exit Sub
+    RunGeneration
+End Sub
+
+'Called by the Worksheet_Change event of 06_FINAL_LIST (see MODULE 2)
+Public Sub OnFinalListPersonChanged()
+    mSilent = True
+    RecalculateAfterManualOverride
+    mSilent = False
+End Sub
+
+Public Sub GoToFinalList()
+    If Not SheetExists(SH_FINAL) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_FINAL).Activate
+End Sub
+
+Public Sub GoToDashboard()
+    If Not SheetExists(SH_DASH) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_DASH).Activate
+End Sub
+
+Public Sub GoToInput()
+    If Not SheetExists(SH_INPUT) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_INPUT).Activate
+End Sub
+
+Public Sub ClearToday()
+    If Not SheetExists(SH_SET) Then Exit Sub
+    If MsgBox("Clear today's pool, assignment, final list and dashboard" & vbCrLf & _
+              "(including manual overrides)?", vbYesNo + vbQuestion, "Clear Today") <> vbYes Then Exit Sub
+    On Error GoTo EH
+    BeginWork
+    ClearOutputs
+    EndWork
+    MsgBox "Cleared.", vbInformation
+    Exit Sub
+EH:
+    EndWork
+    MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+'UDF used by 02_PERSONNEL (Max_Load column): default capacity of a role from 08_SETTINGS
+Public Function GetRoleMax(ByVal role As String, Optional ByVal scl As Variant) As Double
+    Application.Volatile
+    If IsMissing(scl) Then
+        GetRoleMax = RoleDefaultMax(role)
+    ElseIf IsError(scl) Then
+        GetRoleMax = RoleDefaultMax(role)
+    ElseIf IsNumeric(scl) And Not IsEmpty(scl) Then
+        GetRoleMax = RoleBaseMax(role) * CDbl(scl)
+    Else
+        GetRoleMax = RoleDefaultMax(role)
+    End If
+End Function
+
+'==============================================================================
+'  MAIN FLOWS
+'==============================================================================
+'Recalculates workload / deadlines / warnings and KEEPS manual assignments.
+'Any Person edited in 06_FINAL_LIST is picked up here and flagged MANUAL.
+Public Sub RecalculateAfterManualOverride()
+    Dim nChanged As Long, bad As String, silent As Boolean, nManual As Long, i As Long
+    If Not SheetExists(SH_SET) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    silent = mSilent
+    mRecalcOK = False
+    On Error GoTo EH
+    BeginWork
+    LoadSettings
+    If Not LoadStateFromAssignment() Then
+        EndWork
+        If Not silent Then MsgBox "Nothing to recalculate. Press GENERATE REPORTING LIST first.", vbInformation
+        Exit Sub
+    End If
+    nChanged = SyncManualFromFinalList(bad)
+    CalculateWorkload
+    CheckDeadlines
+    GenerateWarnings
+    WriteAssignmentSheet
+    GenerateFinalList
+    UpdateDashboard
+    mRecalcOK = True
+    For i = 1 To mNR
+        If mType(i) = "MANUAL" Then nManual = nManual + 1
+    Next i
+    SetStatus "Recalculated " & Format(Now, "dd-mmm-yyyy hh:nn") & " | manual overrides: " & nManual & _
+              " | " & CountSev("CRITICAL") & " critical, " & CountSev("WARNING") & " warnings"
+    EndWork
+    If Len(bad) > 0 Then
+        MsgBox "These edits were ignored (PIC not on duty in this shift):" & bad, vbExclamation
+    End If
+    If Not silent Then
+        MsgBox "Recalculated. Manual overrides in effect: " & nManual & vbCrLf & _
+               "Critical: " & CountSev("CRITICAL") & "   Warnings: " & CountSev("WARNING"), vbInformation
+    End If
+    Exit Sub
+EH:
+    EndWork
+    MsgBox "Unexpected error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+Private Function ManualOverridesExist() As Boolean
+    Dim ws As Worksheet
+    Set ws = GetWS(SH_ASSIGN)
+    ManualOverridesExist = (Application.WorksheetFunction.CountIf( _
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 10), ws.Cells(ws.Rows.Count, 10)), "MANUAL") > 0)
+End Function
+
+'==============================================================================
+'  SETTINGS (read from 08_SETTINGS, table tblSettings: Key | Value | Description)
+'==============================================================================
+Private Sub LoadSettings()
+    With cfg
+        .ShiftMax = SettingNum("SHIFT_MAX_LOAD", 10.5)
+        .OdMaxLoad = SettingNum("OD_MAX_LOAD", 7.5)
+        .HybridMax = SettingNum("HYBRID_MAX_LOAD", 3.5)
+        .MiddayMax = SettingNum("MIDDAY_MAX_LOAD", 3.5)
+        .DayStart = SettingMinutes("DAY_START_TIME", 360)
+        .NightStart = SettingMinutes("NIGHT_START_TIME", 1080)
+        .BiweeklyRef = CDate(Int(SettingNum("BIWEEKLY_REFERENCE_DATE", CDbl(DateSerial(2026, 10, 19)))))
+        .RolePenalty = SettingNum("ROLE_PENALTY", 100)
+        .MinPerLoad = SettingNum("MINUTES_PER_LOAD", 60)
+        .WindowMin = CLng(SettingNum("DEADLINE_WINDOW_MIN", 90))
+        .WTotal = SettingNum("W_TOTAL", 6)
+        .WDeadline = SettingNum("W_DEADLINE", 3)
+        .WCount = SettingNum("W_COUNT", 3)
+        .ContPenalty = SettingNum("CONT_PENALTY", 5)
+        .CapPenalty = SettingNum("CAP_PENALTY", 100000)
+        .DeadlinePenalty = SettingNum("DEADLINE_PENALTY", 50000)
+        .maxPasses = CLng(SettingNum("REBALANCE_MAX_PASSES", 20))
+        .WarnUtilPct = SettingNum("WARN_UTIL_PCT", 90)
+        .ConcWarnLoad = SettingNum("CONC_WARN_LOAD", 3)
+        .Cutoff1 = SettingMinutes("EARLY_CUTOFF_1", 600)
+        .Cutoff2 = SettingMinutes("EARLY_CUTOFF_2", 720)
+        .MinGapMin = CLng(SettingNum("MIN_GAP_MIN", 30))
+        .GapPenalty = SettingNum("GAP_PENALTY", 150)
+        .EndPenalty = SettingNum("END_PENALTY", 100000)
+        .ReoptPasses = CLng(SettingNum("REOPT_PASSES", 60))
+        .WHard = SettingNum("W_HARD", 2)
+        .HardPrefType = NormPref(Txt(SettingRaw("HARD_PREF_TYPE", "")))
+        .HardPrefWeight = SettingNum("HARD_PREF_WEIGHT", 1)
+    End With
+    'load from history: capacities, minutes per load and penalties follow the new load scale
+    cfg.LoadHist = (UCase$(Txt(SettingRaw("LOAD_MODE", "HISTORY"))) <> "MANUAL")
+    cfg.LoadScale = 1
+    If cfg.LoadHist Then cfg.LoadScale = CurrentLoadScale()
+    If cfg.LoadScale <= 0 Then cfg.LoadScale = 1
+    cfg.MinPerLoad = cfg.MinPerLoad / cfg.LoadScale
+    cfg.ConcWarnLoad = cfg.ConcWarnLoad * cfg.LoadScale
+    cfg.CapPenalty = cfg.CapPenalty / cfg.LoadScale
+End Sub
+
+Private Function SettingRaw(ByVal key As String, ByVal defVal As Variant) As Variant
+    Dim lo As ListObject, arr As Variant, i As Long, kc As Long, vc As Long
+    SettingRaw = defVal
+    On Error GoTo done
+    Set lo = ThisWorkbook.Worksheets(SH_SET).ListObjects(TBL_SET)
+    If lo.DataBodyRange Is Nothing Then GoTo done
+    kc = lo.ListColumns("Key").Index
+    vc = lo.ListColumns("Value").Index
+    arr = lo.DataBodyRange.Value
+    For i = 1 To UBound(arr, 1)
+        If UCase$(Trim$(CStr(arr(i, kc)))) = UCase$(key) Then
+            If Not IsEmpty(arr(i, vc)) Then
+                If Len(Trim$(CStr(arr(i, vc)))) > 0 Then SettingRaw = arr(i, vc)
+            End If
+            Exit For
+        End If
+    Next i
+done:
+End Function
+
+Private Function SettingNum(ByVal key As String, ByVal defVal As Double) As Double
+    Dim v As Variant
+    v = SettingRaw(key, defVal)
+    If IsNumeric(v) And Not IsEmpty(v) Then SettingNum = CDbl(v) Else SettingNum = defVal
+End Function
+
+Private Function SettingMinutes(ByVal key As String, ByVal defMin As Long) As Long
+    Dim v As Variant, ok As Boolean, m As Long
+    v = SettingRaw(key, Empty)
+    m = ToMinutes(v, ok)
+    If ok Then SettingMinutes = m Else SettingMinutes = defMin
+End Function
+
+Private Function RoleBaseMax(ByVal role As String) As Double
+    Select Case UCase$(Trim$(role))
+        Case "SHIFT": RoleBaseMax = SettingNum("SHIFT_MAX_LOAD", 10.5)
+        Case "OD": RoleBaseMax = SettingNum("OD_MAX_LOAD", 7.5)
+        Case "HYBRID": RoleBaseMax = SettingNum("HYBRID_MAX_LOAD", 3.5)
+        Case "MIDDAY": RoleBaseMax = SettingNum("MIDDAY_MAX_LOAD", 3.5)
+        Case Else: RoleBaseMax = 0
+    End Select
+End Function
+
+'Default capacity of a role = base capacity x load scale (history mode)
+Private Function RoleDefaultMax(ByVal role As String) As Double
+    RoleDefaultMax = RoleBaseMax(role) * CurrentLoadScale()
+End Function
+
+'==============================================================================
+'  STEP 1-3 : TODAY'S REPORT POOL (reads 01_MASTER_REPORT)
+'==============================================================================
+'Returns 1 = due today, 0 = not due, -1 = cannot interpret Frequency/Schedule_Detail
+Private Function MatchesWeekday(ByVal det As String, ByVal wd As Long) As Boolean
+    Dim nm As Variant, i As Long
+    Select Case wd
+        Case 1: nm = Array("monday", "mon", "senin")
+        Case 2: nm = Array("tuesday", "tue", "selasa")
+        Case 3: nm = Array("wednesday", "wed", "rabu")
+        Case 4: nm = Array("thursday", "thu", "kamis")
+        Case 5: nm = Array("friday", "fri", "jumat", "jum'at")
+        Case 6: nm = Array("saturday", "sat", "sabtu")
+        Case Else: nm = Array("sunday", "sun", "minggu")
+    End Select
+    For i = LBound(nm) To UBound(nm)
+        If InStr(det, nm(i)) > 0 Then
+            MatchesWeekday = True
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function HasAnyWeekday(ByVal det As String) As Boolean
+    Dim w As Long
+    For w = 1 To 7
+        If MatchesWeekday(det, w) Then
+            HasAnyWeekday = True
+            Exit Function
+        End If
+    Next w
+End Function
+
+'Sort: Deadline ascending, then Load descending, then Report_ID (insertion sort, stable)
+Private Sub SortReports()
+    Dim i As Long, j As Long, tmp As TReport
+    For i = 2 To mNR
+        tmp = mR(i)
+        j = i - 1
+        Do While j >= 1
+            If ReportBefore(tmp, mR(j)) Then
+                mR(j + 1) = mR(j)
+                j = j - 1
+            Else
+                Exit Do
+            End If
+        Loop
+        mR(j + 1) = tmp
+    Next i
+End Sub
+
+Private Function ReportBefore(a As TReport, b As TReport) As Boolean
+    If a.DeadlineMin <> b.DeadlineMin Then
+        ReportBefore = (a.DeadlineMin < b.DeadlineMin)
+    ElseIf a.LoadVal <> b.LoadVal Then
+        ReportBefore = (a.LoadVal > b.LoadVal)
+    Else
+        ReportBefore = (StrComp(a.id, b.id, vbTextCompare) < 0)
+    End If
+End Function
+
+'==============================================================================
+'  PERSONNEL : positions on duty
+'==============================================================================
+'Order: SHIFT, OD, HYBRID, MIDDAY (stable - keeps schedule order inside a role)
+Private Sub AllocateState()
+    Dim i As Long
+    ReDim mAssign(0 To mNR)
+    ReDim mType(0 To mNR)
+    ReDim mScore(0 To mNR)
+    ReDim mDone(0 To mNR)
+    ReDim mLateMin(0 To mNR)
+    ReDim mLoad(0 To mNP)
+    ReDim mEarly1(0 To mNP)
+    ReDim mEarly2(0 To mNP)
+    ReDim mCnt(0 To mNP)
+    ReDim mLastDone(0 To mNP)
+    ReDim mPCrit(0 To mNP)
+    ReDim mPWarn(0 To mNP)
+    ReDim mScrDl(0 To mNR + 1)
+    ReDim mScrLd(0 To mNR + 1)
+    ReDim mScrSite(0 To mNR + 1)
+    For i = 1 To mNR
+        mType(i) = "AUTO"
+    Next i
+End Sub
+
+'==============================================================================
+'  STEP 4-7 : GREEDY ASSIGNMENT
+'  Reports are already sorted (deadline asc, load desc). For each report every
+'  working person gets a score; the lowest score wins (ties -> lower load).
+'==============================================================================
+'Score = Capacity + Deadline feasibility + Total load + Deadline-load concentration
+'        + Role preference + Continuity (site grouping).  Lower = better.
+'It is the INCREASE of the person's cost when report i is added to person p.
+Private Function CalculateCandidateScore(ByVal p As Long, ByVal i As Long) As Double
+    CalculateCandidateScore = PersonCost(p, 0, i) - PersonCost(p, 0, 0)
+End Function
+
+'Score shown in 05_ASSIGNMENT: cost the report adds to the person it is assigned to
+Private Function ReportScore(ByVal i As Long) As Double
+    Dim p As Long
+    p = mAssign(i)
+    If p < 1 Then Exit Function
+    ReportScore = PersonCost(p, 0, 0) - PersonCost(p, i, 0)
+End Function
+
+Private Function PersonCost(ByVal p As Long, _
+                            ByVal skipIdx As Long, _
+                            ByVal addIdx As Long) As Double
+
+    Dim a As Double, b As Double, c As Double
+    Dim d As Double, e As Double, f As Double, g As Double
+
+    PersonCost = PersonCostEx(p, skipIdx, addIdx, _
+                              a, b, c, d, e, f, g)
+End Function
+
+'Cost of one person's workload = sum of six components.
+'The person's reports = all j with mAssign(j)=p (except skipIdx) plus addIdx.
+'Reports are sorted by deadline, so this loop walks them in deadline order.
+'==============================================================================
+'  STEP 8 : REBALANCE (local search; manual assignments are never moved)
+'  A move / swap is accepted only if the total cost strictly decreases, so it
+'  can never create a capacity or deadline violation that did not pay for itself.
+'==============================================================================
+'==============================================================================
+'  WORKLOAD / DEADLINES / WARNINGS
+'==============================================================================
+Private Sub CalculateWorkload()
+    Dim i As Long, p As Long
+    For p = 0 To mNP
+        mLoad(p) = 0: mEarly1(p) = 0: mEarly2(p) = 0: mCnt(p) = 0
+    Next p
+    For i = 1 To mNR
+        p = mAssign(i)
+        If p >= 1 Then
+            mLoad(p) = mLoad(p) + mR(i).LoadVal
+            mCnt(p) = mCnt(p) + 1
+            If mR(i).DeadlineMin <= cfg.Cutoff1 Then mEarly1(p) = mEarly1(p) + mR(i).LoadVal
+            If mR(i).DeadlineMin <= cfg.Cutoff2 Then mEarly2(p) = mEarly2(p) + mR(i).LoadVal
+        End If
+    Next i
+End Sub
+
+'Projected completion of each report: person works from Start_Time, reports in
+'deadline order, MINUTES_PER_LOAD minutes per 1.0 load.
+Private Sub GenerateWarnings()
+    Dim p As Long, i As Long, j As Long, k As Long, roles As Variant
+    Dim capR As Double, loadR As Double, cntR As Long, totCap As Double, totLoad As Double
+    Dim bestW As Double, fw As Double, bs As Long, be As Long, lastDl As Long
+    Dim demand As Double, supply As Double, avail As Double, nInf As Long, isLast As Boolean
+    Dim why As String, prevI As Long, nGapShown As Long, nGapTotal As Long, lim As Long
+
+    mNW = mStaticCount
+    For p = 0 To mNP
+        mPCrit(p) = False: mPWarn(p) = False
+    Next p
+    If mNP = 0 Then Exit Sub
+
+    'capacity per person
+    For p = 1 To mNP
+        totCap = totCap + mP(p).MaxLoad
+        totLoad = totLoad + mLoad(p)
+        If mLoad(p) > mP(p).MaxLoad + 0.0001 Then
+            AddWarn "CAPACITY", "CRITICAL", "Position " & mP(p).PID & " exceeds recommended load: " & _
+                    FmtN(mLoad(p)) & " > " & FmtN(mP(p).MaxLoad) & "."
+            mPCrit(p) = True
+        ElseIf mP(p).MaxLoad > 0 Then
+            If mLoad(p) / mP(p).MaxLoad * 100 >= cfg.WarnUtilPct Then
+                AddWarn "CAPACITY", "WARNING", "Position " & mP(p).PID & " is at " & _
+                        Format(mLoad(p) / mP(p).MaxLoad, "0%") & " of capacity."
+                mPWarn(p) = True
+            End If
+        End If
+        If mCnt(p) > 0 And cfg.MinPerLoad > 0 Then
+            lim = ShiftEnd()
+            If mP(p).EndMin > 0 Then lim = mP(p).EndMin
+            If mLastDone(p) > lim Then
+                If mP(p).EndMin > 0 Then
+                    AddWarn "CAPACITY", "CRITICAL", mP(p).PName & " is projected to finish at " & MinToText(mLastDone(p)) & _
+                            ", after the Max_End_Time " & MinToText(lim) & "."
+                    mPCrit(p) = True
+                Else
+                    AddWarn "CAPACITY", "WARNING", mP(p).PName & " is projected to finish at " & MinToText(mLastDone(p)) & _
+                            ", after the end of the shift (" & MinToText(lim) & ")."
+                    mPWarn(p) = True
+                End If
+            End If
+        End If
+    Next p
+
+    'capacity per role
+    roles = Array("SHIFT", "OD", "HYBRID", "MIDDAY")
+    For k = 0 To 3
+        capR = 0: loadR = 0: cntR = 0
+        For p = 1 To mNP
+            If mP(p).role = roles(k) Then
+                cntR = cntR + 1: capR = capR + mP(p).MaxLoad: loadR = loadR + mLoad(p)
+            End If
+        Next p
+        If cntR > 0 And loadR > capR + 0.0001 Then
+            AddWarn "CAPACITY", "CRITICAL", roles(k) & " capacity exceeded: assigned " & FmtN(loadR) & " > capacity " & FmtN(capR) & "."
+        End If
+    Next k
+    If totLoad > totCap + 0.0001 Then
+        AddWarn "CAPACITY", "CRITICAL", "Total workload " & FmtN(totLoad) & " exceeds total team capacity " & FmtN(totCap) & "."
+    End If
+
+    'late reports
+    For i = 1 To mNR
+        p = mAssign(i)
+        If p > 0 Then
+            If mLateMin(i) > 0 Then
+                AddWarn "DEADLINE", "CRITICAL", "Report " & mR(i).id & " (" & mR(i).site & " " & mR(i).radar & ") is projected done at " & _
+                        MinToText(mDone(i)) & ", " & mLateMin(i) & " min after deadline " & MinToText(mR(i).DeadlineMin) & _
+                        " (" & mP(p).PName & ")."
+                mPCrit(p) = True
+            End If
+        Else
+            If Len(mR(i).fixedTo) > 0 Then
+                AddWarn "CAPACITY", "CRITICAL", "Report " & mR(i).id & " is fixed to " & mR(i).fixedTo & ", who is not on duty in this shift - NOT assigned."
+            Else
+                AddWarn "CAPACITY", "CRITICAL", "Report " & mR(i).id & " is NOT assigned."
+            End If
+        End If
+    Next i
+
+    'team-level infeasibility: load due by T versus what the team can do by T
+    If cfg.MinPerLoad > 0 Then
+        demand = 0
+        For i = 1 To mNR
+            demand = demand + mR(i).LoadVal
+            If i = mNR Then isLast = True Else isLast = (mR(i + 1).DeadlineMin <> mR(i).DeadlineMin)
+            If isLast Then
+                supply = 0
+                For p = 1 To mNP
+                    avail = (mR(i).DeadlineMin - mP(p).StartMin) / cfg.MinPerLoad
+                    If avail < 0 Then avail = 0
+                    If avail > mP(p).MaxLoad Then avail = mP(p).MaxLoad
+                    supply = supply + avail
+                Next p
+                If demand > supply + 0.0001 And nInf < 5 Then
+                    nInf = nInf + 1
+                    AddWarn "DEADLINE", "CRITICAL", "Deadline infeasible by " & MinToText(mR(i).DeadlineMin) & ": load due " & _
+                            FmtN(demand) & " > team capacity by then " & FmtN(supply) & "."
+                End If
+            End If
+        Next i
+    End If
+
+    'deadline concentration per person
+    For p = 1 To mNP
+        bestW = 0: bs = 0: be = 0
+        For i = 1 To mNR
+            If mAssign(i) = p Then
+                fw = 0: lastDl = mR(i).DeadlineMin
+                For j = i To mNR
+                    If mR(j).DeadlineMin - mR(i).DeadlineMin > cfg.WindowMin Then Exit For
+                    If mAssign(j) = p Then
+                        fw = fw + mR(j).LoadVal
+                        lastDl = mR(j).DeadlineMin
+                    End If
+                Next j
+                If fw > bestW + 0.0001 Then
+                    bestW = fw: bs = mR(i).DeadlineMin: be = lastDl
+                End If
+            End If
+        Next i
+        If bestW > cfg.ConcWarnLoad + 0.0001 Then
+            AddWarn "DEADLINE", "WARNING", "Deadline concentration detected between " & MinToText(bs) & "-" & MinToText(be) & _
+                    ": " & mP(p).PName & " has " & FmtN(bestW) & " load due within " & cfg.WindowMin & " min."
+            mPWarn(p) = True
+        End If
+    Next p
+
+    'back-to-back reports of the same PIC
+    For p = 1 To mNP
+        prevI = 0
+        For i = 1 To mNR
+            If mAssign(i) = p And mR(i).LoadVal > 0 Then
+                If prevI > 0 Then
+                    If mR(i).DeadlineMin - mR(prevI).DeadlineMin < cfg.MinGapMin Then
+                        nGapTotal = nGapTotal + 1
+                        mPWarn(p) = True
+                        If nGapShown < 8 Then
+                            nGapShown = nGapShown + 1
+                            AddWarn "DEADLINE", "WARNING", "Back-to-back reports on " & mP(p).PID & ": " & mR(prevI).id & " (" & _
+                                    MinToText(mR(prevI).DeadlineMin) & ") and " & mR(i).id & " (" & MinToText(mR(i).DeadlineMin) & _
+                                    ") are " & (mR(i).DeadlineMin - mR(prevI).DeadlineMin) & " min apart (minimum " & cfg.MinGapMin & ")."
+                        End If
+                    End If
+                End If
+                prevI = i
+            End If
+        Next i
+    Next p
+    If nGapTotal > nGapShown Then AddWarn "DEADLINE", "WARNING", (nGapTotal - nGapShown) & " more back-to-back pair(s) not listed."
+
+    'non-preferred role
+    For i = 1 To mNR
+        p = mAssign(i)
+        If p > 0 Then
+            If Not PrefOk(i, p) Then
+                If CountRole(mR(i).PrefRole) = 0 Then
+                    why = "no " & mR(i).PrefRole & " personnel are working on this date"
+                ElseIf mType(i) = "MANUAL" Then
+                    why = "manual assignment"
+                Else
+                    why = "preferred role capacity / deadline balance was insufficient"
+                End If
+                AddWarn "ROLE", "WARNING", "Report " & mR(i).id & " assigned to non-preferred role (" & mP(p).role & _
+                        " instead of " & mR(i).PrefRole & ") because " & why & ". Person: " & mP(p).PName & "."
+            End If
+        End If
+    Next i
+End Sub
+
+Private Function CountRole(ByVal role As String) As Long
+    Dim p As Long
+    For p = 1 To mNP
+        If mP(p).role = role Or UCase$(mP(p).PID) = role Then CountRole = CountRole + 1
+    Next p
+End Function
+
+Private Function TotalLoad() As Double
+    Dim i As Long
+    For i = 1 To mNR
+        TotalLoad = TotalLoad + mR(i).LoadVal
+    Next i
+End Function
+
+'==============================================================================
+'  RELOAD STATE FROM 05_ASSIGNMENT (used by RECALCULATE) + MANUAL OVERRIDES
+'==============================================================================
+'Compares Person in 06_FINAL_LIST with the stored assignment. Any difference =
+'manual override (Assignment_Type becomes MANUAL). Returns number of changes.
+Private Function ReportIndexById(ByVal id As String) As Long
+    Dim i As Long
+    For i = 1 To mNR
+        If StrComp(mR(i).id, id, vbTextCompare) = 0 Then
+            ReportIndexById = i
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function PersonByName(ByVal nm As String) As Long
+    Dim p As Long
+    If Len(nm) = 0 Then Exit Function
+    For p = 1 To mNP
+        If StrComp(mP(p).PName, nm, vbTextCompare) = 0 Then
+            PersonByName = p
+            Exit Function
+        End If
+    Next p
+End Function
+
+Private Function PersonNameOf(ByVal p As Long) As String
+    If p >= 1 And p <= mNP Then PersonNameOf = mP(p).PName
+End Function
+
+'==============================================================================
+'  OUTPUT SHEETS
+'==============================================================================
+Private Function RowStatus(ByVal i As Long, ByVal p As Long) As String
+    Dim s As String
+    If p < 1 Then
+        RowStatus = "UNASSIGNED"
+        Exit Function
+    End If
+    If mLateMin(i) > 0 Then s = "LATE +" & mLateMin(i) & " min"
+    If mLoad(p) > mP(p).MaxLoad + 0.0001 Then s = JoinTxt(s, "OVER CAPACITY")
+    If Not PrefOk(i, p) Then s = JoinTxt(s, "NON-PREF ROLE")
+    If Len(s) = 0 Then s = "OK"
+    RowStatus = s
+End Function
+
+Private Function JoinTxt(ByVal a As String, ByVal b As String) As String
+    If Len(a) = 0 Then JoinTxt = b Else JoinTxt = a & "; " & b
+End Function
+
+'==============================================================================
+'  DASHBOARD
+'==============================================================================
+Private Sub UpdateDashboard()
+    Dim ws As Worksheet, roles As Variant, k As Long, p As Long, i As Long, r As Long, wr As Long
+    Dim cnt(1 To 4) As Long, cap(1 To 4) As Double, ld(1 To 4) As Double
+    Dim highV As Double, lowV As Double, highN As String, lowN As String, tot As Double
+    Dim nDl As Long, nCap As Long, nPref As Long, overall As String, stt As String, util As Double
+
+    Set ws = GetWS(SH_DASH)
+    ws.Range("A4:N500").FormatConditions.Delete
+    ws.Range("A4:N500").Clear
+    roles = Array("SHIFT", "OD", "HYBRID", "MIDDAY")
+    tot = TotalLoad()
+
+    For p = 1 To mNP
+        For k = 1 To 4
+            If mP(p).role = roles(k - 1) Then
+                cnt(k) = cnt(k) + 1: cap(k) = cap(k) + mP(p).MaxLoad: ld(k) = ld(k) + mLoad(p)
+            End If
+        Next k
+        If p = 1 Then
+            highV = mLoad(p): lowV = mLoad(p): highN = mP(p).PName: lowN = mP(p).PName
+        Else
+            If mLoad(p) > highV Then highV = mLoad(p): highN = mP(p).PName
+            If mLoad(p) < lowV Then lowV = mLoad(p): lowN = mP(p).PName
+        End If
+    Next p
+    overall = "OK"
+    For i = 1 To mNW
+        If mWCat(i) = "DEADLINE" Then nDl = nDl + 1
+        If mWCat(i) = "CAPACITY" Then nCap = nCap + 1
+        If mWSev(i) = "CRITICAL" Then
+            overall = "CRITICAL"
+        ElseIf mWSev(i) = "WARNING" And overall <> "CRITICAL" Then
+            overall = "WARNING"
+        End If
+    Next i
+    For i = 1 To mNR
+        p = mAssign(i)
+        If p > 0 Then
+            If Not PrefOk(i, p) Then nPref = nPref + 1
+        End If
+    Next i
+
+    ws.Range("A1").Value = "OPERATIONAL DASHBOARD - " & UCase$(ShiftTitle())
+    KV ws, 4, "Today's Date", mSelDate, "dddd dd-mmm-yyyy"
+    KV ws, 5, "Total Reports", mNR
+    KV ws, 6, "Total Load", tot, "0.0#"
+    If cfg.LoadHist Then ws.Cells(6, 3).Value = "history load, capacity scale " & Format(cfg.LoadScale, "0.000")
+    KV ws, 7, "Positions on duty", mNP
+    KV ws, 8, "Highest individual load", highV, "0.0#"
+    KV ws, 9, "Lowest individual load", lowV, "0.0#"
+    If mNP > 0 Then KV ws, 10, "Average load", tot / mNP, "0.00" Else KV ws, 10, "Average load", 0, "0.00"
+    KV ws, 11, "Deadline warnings", nDl
+    KV ws, 12, "Capacity warnings", nCap
+    KV ws, 13, "Non-preferred-role assignments", nPref
+    KV ws, 14, "OVERALL STATUS", overall
+    KV ws, 15, "Total cost (lower = better)", TotalObjective(), "#,##0"
+    ws.Cells(8, 3).Value = highN
+    ws.Cells(9, 3).Value = lowN
+    ws.Cells(14, 2).Font.Bold = True
+    ApplyStatusCF ws.Range("B14")
+
+    'role table (E4:J9)
+    ws.Range("E4:J4").Value = Array("Role", "People", "Capacity", "Assigned Load", "Utilization", "Status")
+    StyleHeader ws.Range("E4:J4")
+    For k = 1 To 4
+        r = 4 + k
+        ws.Cells(r, 5).Value = roles(k - 1)
+        ws.Cells(r, 6).Value = cnt(k)
+        ws.Cells(r, 7).Value = cap(k)
+        ws.Cells(r, 8).Value = ld(k)
+        If cap(k) > 0 Then
+            util = ld(k) / cap(k)
+            ws.Cells(r, 9).Value = util
+            If ld(k) > cap(k) + 0.0001 Then
+                stt = "CRITICAL"
+            ElseIf util * 100 >= cfg.WarnUtilPct Then
+                stt = "WARNING"
+            Else
+                stt = "OK"
+            End If
+        Else
+            ws.Cells(r, 9).Value = 0
+            stt = "N/A"
+        End If
+        ws.Cells(r, 10).Value = stt
+    Next k
+    ws.Cells(9, 5).Value = "TOTAL"
+    ws.Cells(9, 6).Value = mNP
+    ws.Cells(9, 7).Formula = "=SUM(G5:G8)"
+    ws.Cells(9, 8).Formula = "=SUM(H5:H8)"
+    ws.Cells(9, 9).Formula = "=IF(G9>0,H9/G9,0)"
+    ws.Range("E9:J9").Font.Bold = True
+    ws.Range("G5:H9").NumberFormat = "0.0#"
+    ws.Range("I5:I9").NumberFormat = "0%"
+    ws.Range("E5:J9").Borders.LineStyle = xlContinuous
+    ApplyStatusCF ws.Range("J5:J8")
+
+    'person table
+    ws.Range("A16").Value = "WORKLOAD PER PIC"
+    ws.Range("A16").Font.Bold = True
+    ws.Range("A17:J17").Value = Array("PIC", "Type", "Max Load", "Assigned Load", "Utilization", _
+        "Load due by " & MinToText(cfg.Cutoff1), "Load due by " & MinToText(cfg.Cutoff2), "# Reports", "Last completion", "Status")
+    StyleHeader ws.Range("A17:J17")
+    For p = 1 To mNP
+        r = 17 + p
+        ws.Cells(r, 1).Value = mP(p).PName & " [" & mP(p).PID & "]"
+        ws.Cells(r, 2).Value = mP(p).role
+        ws.Cells(r, 3).Value = mP(p).MaxLoad
+        ws.Cells(r, 4).Value = mLoad(p)
+        If mP(p).MaxLoad > 0 Then ws.Cells(r, 5).Value = mLoad(p) / mP(p).MaxLoad
+        ws.Cells(r, 6).Value = mEarly1(p)
+        ws.Cells(r, 7).Value = mEarly2(p)
+        ws.Cells(r, 8).Value = mCnt(p)
+        If mCnt(p) > 0 And cfg.MinPerLoad > 0 Then
+            ws.Cells(r, 9).Value = (mLastDone(p) Mod 1440) / 1440#
+        Else
+            ws.Cells(r, 9).Value = "'-"
+        End If
+        If mPCrit(p) Then
+            stt = "CRITICAL"
+        ElseIf mPWarn(p) Then
+            stt = "WARNING"
+        Else
+            stt = "OK"
+        End If
+        ws.Cells(r, 10).Value = stt
+    Next p
+    If mNP > 0 Then
+        ws.Range(ws.Cells(18, 3), ws.Cells(17 + mNP, 4)).NumberFormat = "0.0#"
+        ws.Range(ws.Cells(18, 5), ws.Cells(17 + mNP, 5)).NumberFormat = "0%"
+        ws.Range(ws.Cells(18, 6), ws.Cells(17 + mNP, 7)).NumberFormat = "0.0#"
+        ws.Range(ws.Cells(18, 9), ws.Cells(17 + mNP, 9)).NumberFormat = "hh:mm"
+        ws.Range(ws.Cells(18, 9), ws.Cells(17 + mNP, 9)).HorizontalAlignment = xlRight
+        ws.Range(ws.Cells(17, 1), ws.Cells(17 + mNP, 10)).Borders.LineStyle = xlContinuous
+        ApplyStatusCF ws.Range(ws.Cells(18, 10), ws.Cells(17 + mNP, 10))
+    End If
+
+    'warnings list
+    wr = 17 + mNP + 3
+    ws.Cells(wr - 1, 1).Value = "WARNINGS (" & mNW & ")"
+    ws.Cells(wr - 1, 1).Font.Bold = True
+    ws.Range(ws.Cells(wr, 1), ws.Cells(wr, 4)).Value = Array("#", "Severity", "Category", "Message")
+    StyleHeader ws.Range(ws.Cells(wr, 1), ws.Cells(wr, 4))
+    If mNW = 0 Then
+        ws.Cells(wr + 1, 4).Value = "No warnings."
+    Else
+        For i = 1 To mNW
+            ws.Cells(wr + i, 1).Value = i
+            ws.Cells(wr + i, 2).Value = mWSev(i)
+            ws.Cells(wr + i, 3).Value = mWCat(i)
+            ws.Cells(wr + i, 4).Value = mWMsg(i)
+        Next i
+        ApplyStatusCF ws.Range(ws.Cells(wr + 1, 2), ws.Cells(wr + mNW, 2))
+    End If
+End Sub
+
+Private Sub KV(ws As Worksheet, ByVal r As Long, ByVal label As String, ByVal v As Variant, Optional ByVal fmt As String = "")
+    ws.Cells(r, 1).Value = label
+    ws.Cells(r, 2).Value = v
+    If Len(fmt) > 0 Then ws.Cells(r, 2).NumberFormat = fmt
+    ws.Cells(r, 1).Font.Bold = True
+    ws.Cells(r, 2).HorizontalAlignment = xlRight
+    ws.Range(ws.Cells(r, 1), ws.Cells(r, 2)).Borders.LineStyle = xlContinuous
+End Sub
+
+Private Sub StyleHeader(rng As Range)
+    rng.Font.Bold = True
+    rng.Font.Color = RGB(255, 255, 255)
+    rng.Interior.Color = RGB(31, 78, 121)
+    rng.HorizontalAlignment = xlCenter
+End Sub
+
+Private Sub ApplyStatusCF(rng As Range)
+    Dim fc As FormatCondition
+    rng.FormatConditions.Delete
+    Set fc = rng.FormatConditions.Add(Type:=xlCellValue, Operator:=xlEqual, Formula1:="=""OK""")
+    fc.Interior.Color = RGB(198, 239, 206): fc.Font.Color = RGB(0, 97, 0)
+    Set fc = rng.FormatConditions.Add(Type:=xlCellValue, Operator:=xlEqual, Formula1:="=""WARNING""")
+    fc.Interior.Color = RGB(255, 235, 156): fc.Font.Color = RGB(156, 87, 0)
+    Set fc = rng.FormatConditions.Add(Type:=xlCellValue, Operator:=xlEqual, Formula1:="=""CRITICAL""")
+    fc.Interior.Color = RGB(255, 199, 206): fc.Font.Color = RGB(156, 0, 6)
+    Set fc = rng.FormatConditions.Add(Type:=xlCellValue, Operator:=xlEqual, Formula1:="=""INFO""")
+    fc.Interior.Color = RGB(221, 235, 247): fc.Font.Color = RGB(31, 78, 121)
+End Sub
+
+Private Sub ClearOutputs()
+    ClearBelow GetWS(SH_POOL), HDR_POOL, 11
+    GetWS(SH_POOL).Range("A1:A2").ClearContents
+    ClearBelow GetWS(SH_ASSIGN), HDR_ASSIGN, 32
+    GetWS(SH_ASSIGN).Range("A1:F2").ClearContents
+    ClearBelow GetWS(SH_FINAL), HDR_FINAL, FINAL_COLS
+    GetWS(SH_FINAL).Range("A1").ClearContents
+    GetWS(SH_FINAL).Range("A3").ClearContents
+    GetWS(SH_DASH).Range("A4:N500").FormatConditions.Delete
+    GetWS(SH_DASH).Range("A4:N500").Clear
+    SetStatus ""
+End Sub
+
+'==============================================================================
+'  HELPERS
+'==============================================================================
+Private Sub BeginWork()
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    UnprotectOutputs
+End Sub
+
+Private Sub EndWork()
+    ProtectOutputs
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+End Sub
+
+'Output sheets are protected WITHOUT password (Review > Unprotect Sheet if you ever need to)
+Private Sub UnprotectOutputs()
+    Dim nm As Variant
+    On Error Resume Next
+    For Each nm In Array(SH_INPUT, SH_POOL, SH_ASSIGN, SH_FINAL, SH_DASH)
+        ThisWorkbook.Worksheets(CStr(nm)).Unprotect
+    Next nm
+End Sub
+
+Private Sub ProtectOutputs()
+    Dim nm As Variant
+    On Error Resume Next
+    For Each nm In Array(SH_INPUT, SH_POOL, SH_ASSIGN, SH_FINAL, SH_DASH)
+        ThisWorkbook.Worksheets(CStr(nm)).Protect AllowFormattingColumns:=True
+    Next nm
+End Sub
+
+Private Sub ClearBelow(ws As Worksheet, ByVal hdrRow As Long, ByVal lastCol As Long)
+    ws.Range(ws.Cells(hdrRow + 1, 1), ws.Cells(ws.Rows.Count, lastCol)).Clear
+End Sub
+
+Private Sub SetStatus(ByVal msg As String)
+    On Error Resume Next
+    ThisWorkbook.names("In_Status").RefersToRange.Value = msg
+End Sub
+
+Private Function GetWS(ByVal nm As String) As Worksheet
+    If Not SheetExists(nm) Then
+        Err.Raise vbObjectError + 1002, , "Sheet '" & nm & "' was not found. Run SetupReportingSystem first " & _
+            "(this workbook may still have the old sheet names)."
+    End If
+    Set GetWS = ThisWorkbook.Worksheets(nm)
+End Function
+
+Private Function SheetExists(ByVal nm As String) As Boolean
+    Dim ws As Worksheet
+    For Each ws In ThisWorkbook.Worksheets
+        If StrComp(ws.Name, nm, vbTextCompare) = 0 Then
+            SheetExists = True
+            Exit Function
+        End If
+    Next ws
+End Function
+
+Private Sub InitWarnings()
+    ReDim mWCat(1 To 64)
+    ReDim mWSev(1 To 64)
+    ReDim mWMsg(1 To 64)
+    mNW = 0
+    mStaticCount = 0
+End Sub
+
+Private Sub AddWarn(ByVal cat As String, ByVal sev As String, ByVal msg As String)
+    mNW = mNW + 1
+    If mNW > UBound(mWMsg) Then
+        ReDim Preserve mWCat(1 To mNW + 64)
+        ReDim Preserve mWSev(1 To mNW + 64)
+        ReDim Preserve mWMsg(1 To mNW + 64)
+    End If
+    mWCat(mNW) = UCase$(cat)
+    mWSev(mNW) = UCase$(sev)
+    mWMsg(mNW) = msg
+End Sub
+
+Private Function CountSev(ByVal sev As String) As Long
+    Dim i As Long
+    For i = 1 To mNW
+        If mWSev(i) = sev Then CountSev = CountSev + 1
+    Next i
+End Function
+
+Private Function Txt(ByVal v As Variant) As String
+    If IsError(v) Then Exit Function
+    If IsNull(v) Then Exit Function
+    Txt = Trim$(CStr(v))
+End Function
+
+Private Function IsYes(ByVal v As Variant) As Boolean
+    If IsError(v) Then Exit Function
+    Select Case UCase$(Trim$(CStr(v)))
+        Case "YES", "Y", "TRUE", "1", "YA", "ACTIVE", "AKTIF": IsYes = True
+    End Select
+End Function
+
+Private Function NormRole(ByVal t As String) As String
+    Select Case UCase$(Trim$(t))
+        Case "SHIFT", "SHIFT REPORTING": NormRole = "SHIFT"
+        Case "OD": NormRole = "OD"
+        Case "HYBRID": NormRole = "HYBRID"
+        Case "MIDDAY": NormRole = "MIDDAY"
+        Case "SPECIAL": NormRole = "SPECIAL"
+        Case Else: NormRole = ""
+    End Select
+End Function
+
+'Time cell (fraction of a day, Date, or text like "09:00") -> minutes after midnight
+Private Function ToMinutes(ByVal v As Variant, ByRef ok As Boolean) As Long
+    Dim d As Double, m As Long
+    ok = False
+    If IsError(v) Then Exit Function
+    If IsEmpty(v) Then Exit Function
+    If VarType(v) = vbString Then
+        If Len(Trim$(CStr(v))) = 0 Then Exit Function
+        If Not IsDate(v) Then Exit Function
+        d = CDbl(CDate(v))
+    ElseIf VarType(v) = vbDate Or IsNumeric(v) Then
+        d = CDbl(v)
+    Else
+        Exit Function
+    End If
+    d = d - Int(d)
+    m = CLng(Int(d * 1440# + 0.5))
+    If m > 1439 Then m = 1439
+    ToMinutes = m
+    ok = True
+End Function
+
+Private Function DateSerialOf(ByVal v As Variant, ByRef ok As Boolean) As Double
+    ok = False
+    If IsError(v) Then Exit Function
+    If IsEmpty(v) Then Exit Function
+    If VarType(v) = vbDate Then
+        DateSerialOf = Int(CDbl(v)): ok = True
+    ElseIf VarType(v) = vbString Then
+        If IsDate(v) Then DateSerialOf = Int(CDbl(CDate(v))): ok = True
+    ElseIf IsNumeric(v) Then
+        DateSerialOf = Int(CDbl(v)): ok = True
+    End If
+End Function
+
+Private Function MinToText(ByVal m As Long) As String
+    m = m Mod 1440
+    MinToText = Right$("0" & (m \ 60), 2) & ":" & Right$("0" & (m Mod 60), 2)
+End Function
+
+Private Function FmtN(ByVal x As Double) As String
+    FmtN = Format$(x, "0.0#")
+End Function
+
+Private Function TryAddKey(col As Collection, ByVal key As String) As Boolean
+    On Error Resume Next
+    col.Add key, UCase$(key)
+    TryAddKey = (Err.Number = 0)
+    Err.Clear
+End Function
+
+Private Function FindRow(arr As Variant, ByVal col As Long, ByVal key As String) As Long
+    Dim i As Long
+    For i = 1 To UBound(arr, 1)
+        If StrComp(Txt(arr(i, col)), key, vbTextCompare) = 0 Then
+            FindRow = i
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function ColIdx(lo As ListObject, ByVal colName As String) As Long
+    On Error Resume Next
+    ColIdx = lo.ListColumns(colName).Index
+    On Error GoTo 0
+    If ColIdx = 0 Then Err.Raise vbObjectError + 1001, , "Column '" & colName & "' not found in table '" & lo.Name & "'."
+End Function
+
+Private Function HM(ByVal s As String) As Double
+    HM = CDbl(TimeSerial(CLng(Left$(s, 2)), CLng(Mid$(s, 4, 2)), 0))
+End Function
+
+'==============================================================================
+'  SETUP  -  run SetupReportingSystem ONCE (re-running resets everything)
+'==============================================================================
+Private Sub PutRow(ws As Worksheet, ByVal r As Long, vals As Variant)
+    Dim j As Long
+    For j = 0 To UBound(vals)
+        ws.Cells(r, j + 1).Value = vals(j)
+    Next j
+End Sub
+
+Private Function MakeTable(ws As Worksheet, ByVal nRows As Long, ByVal nCols As Long, ByVal nm As String, _
+                           Optional ByVal topRow As Long = 1) As ListObject
+    Dim lo As ListObject
+    mStep = "table " & nm
+    Set lo = ws.ListObjects.Add(xlSrcRange, ws.Range(ws.Cells(topRow, 1), ws.Cells(topRow + nRows, nCols)), , xlYes)
+    lo.Name = nm
+    lo.TableStyle = "TableStyleMedium2"
+    Set MakeTable = lo
+End Function
+
+Private Sub ListValidation(rng As Range, ByVal listName As String)
+    mStep = "validation " & listName & " on " & rng.Address
+    With rng.Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="=" & listName
+        .IgnoreBlank = True
+        .InCellDropdown = True
+    End With
+End Sub
+
+Private Sub BuildOutputSheets()
+    Dim ws As Worksheet
+    '---- 04_REPORT_POOL
+    Set ws = GetWS(SH_POOL)
+    ws.Tab.Color = RGB(112, 173, 71)
+    ws.Range("A3:K3").Value = Array("Report_ID", "Site", "Radar", "Report_Name", "Deadline", "Load", "Preferred_Role", "Frequency", "Remark", "Additional_Note", "Assign_To")
+    StyleHeader ws.Range("A3:K3")
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 13
+    ws.Columns("A:K").ColumnWidth = 15
+    ws.Columns("D").ColumnWidth = 20: ws.Columns("I").ColumnWidth = 26: ws.Columns("J").ColumnWidth = 30
+    '---- 05_ASSIGNMENT
+    Set ws = GetWS(SH_ASSIGN)
+    ws.Tab.Color = RGB(112, 173, 71)
+    ws.Range("A3:N3").Value = Array("Report_ID", "Site", "Radar", "Report_Name", "Deadline", "Load", "Preferred_Role", _
+        "Assigned_Person", "Position_Code", "Assignment_Type", "Score", "Remark", "Additional_Note", "Pref_Priority")
+    StyleHeader ws.Range("A3:N3")
+    ws.Range("O3:X3").Value = Array("Code", "PIC", "Type", "Max_Load", "Start_Time", "Group", "Assigned_Load", "Position_Name", "Max_End_Time", "Load_Bias")
+    StyleHeader ws.Range("O3:X3")
+    ws.Range("Z3:AB3").Value = Array("Warn_Category", "Warn_Severity", "Warn_Message")
+    StyleHeader ws.Range("Z3:AB3")
+    ws.Range("AE3:AF3").Value = Array("Hard_Score", "Is_Hard")
+    StyleHeader ws.Range("AE3:AF3")
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 13
+    ws.Range("O2").Value = "Positions on duty (used by RECALCULATE, EXPORT and the PIC dropdown)"
+    ws.Columns("A:AB").ColumnWidth = 14
+    ws.Columns("D").ColumnWidth = 20: ws.Columns("L").ColumnWidth = 24: ws.Columns("M").ColumnWidth = 28
+    ws.Columns("V").ColumnWidth = 22: ws.Columns("AB").ColumnWidth = 60
+    '---- 06_FINAL_LIST
+    Set ws = GetWS(SH_FINAL)
+    ws.Tab.Color = RGB(255, 192, 0)
+    ws.Range("A4:N4").Value = Array("No.", "Deadline", "Assigned Time", "PIC", "Position", "Site", "Radar", "Report", "Load", _
+        "Remark", "Additional Note", "Status", "Report_ID", "Assign Type")
+    StyleHeader ws.Range("A4:N4")
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 16: ws.Range("A1").Font.Color = RGB(31, 78, 121)
+    ws.Range("A3").Font.Italic = True
+    ws.Rows(2).RowHeight = 30
+    ws.Columns("A").ColumnWidth = 6: ws.Columns("B").ColumnWidth = 10: ws.Columns("C").ColumnWidth = 14
+    ws.Columns("D").ColumnWidth = 20: ws.Columns("E").ColumnWidth = 10: ws.Columns("F").ColumnWidth = 11
+    ws.Columns("G").ColumnWidth = 11: ws.Columns("H").ColumnWidth = 18: ws.Columns("I").ColumnWidth = 7
+    ws.Columns("J").ColumnWidth = 24: ws.Columns("K").ColumnWidth = 26: ws.Columns("L").ColumnWidth = 30
+    ws.Columns("M").ColumnWidth = 10: ws.Columns("N").ColumnWidth = 11
+    AddButton ws, "btnRecalc", "RECALCULATE", ws.Range("A2").Left, ws.Range("A2").Top + 2, 130, 26, "RecalculateAfterManualOverride", RGB(31, 78, 121), 10
+    AddButton ws, "btnReset", "RESET AUTO ASSIGNMENT", ws.Range("A2").Left + 140, ws.Range("A2").Top + 2, 170, 26, "ResetAutoAssignment", RGB(192, 80, 0), 10
+    AddButton ws, "btnDash", "DASHBOARD", ws.Range("A2").Left + 320, ws.Range("A2").Top + 2, 110, 26, "GoToDashboard", RGB(31, 78, 121), 10
+    AddButton ws, "btnInput", "INPUT", ws.Range("A2").Left + 440, ws.Range("A2").Top + 2, 80, 26, "GoToInput", RGB(128, 128, 128), 10
+    AddButton ws, "btnExport", "EXPORT TO EXCEL", ws.Range("A2").Left + 530, ws.Range("A2").Top + 2, 140, 26, "ExportToExcel", RGB(112, 48, 160), 10
+    AddButton ws, "btnIter", "ITERATE AGAIN", ws.Range("A2").Left + 680, ws.Range("A2").Top + 2, 120, 26, "ReoptimizeAssignments", RGB(0, 128, 128), 10
+    ws.Activate
+    ActiveWindow.DisplayGridlines = False
+    '---- 07_DASHBOARD
+    Set ws = GetWS(SH_DASH)
+    ws.Tab.Color = RGB(192, 0, 0)
+    ws.Range("A1").Value = "OPERATIONAL DASHBOARD"
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 16: ws.Range("A1").Font.Color = RGB(31, 78, 121)
+    ws.Rows(2).RowHeight = 30
+    ws.Columns("A").ColumnWidth = 32: ws.Columns("B").ColumnWidth = 18: ws.Columns("C").ColumnWidth = 14
+    ws.Columns("D:J").ColumnWidth = 15
+    AddButton ws, "btnFinal", "FINAL LIST", ws.Range("A2").Left, ws.Range("A2").Top + 2, 110, 26, "GoToFinalList", RGB(31, 78, 121), 10
+    AddButton ws, "btnInput", "INPUT", ws.Range("A2").Left + 120, ws.Range("A2").Top + 2, 80, 26, "GoToInput", RGB(128, 128, 128), 10
+    AddButton ws, "btnRecalc", "RECALCULATE", ws.Range("A2").Left + 210, ws.Range("A2").Top + 2, 130, 26, "RecalculateAfterManualOverride", RGB(31, 78, 121), 10
+    AddButton ws, "btnIter", "ITERATE AGAIN", ws.Range("A2").Left + 350, ws.Range("A2").Top + 2, 120, 26, "ReoptimizeAssignments", RGB(0, 128, 128), 10
+    ws.Activate
+    ActiveWindow.DisplayGridlines = False
+End Sub
+
+Private Sub AddButton(ws As Worksheet, ByVal nm As String, ByVal caption As String, _
+        ByVal l As Double, ByVal t As Double, ByVal w As Double, ByVal h As Double, _
+        ByVal macroName As String, ByVal clr As Long, ByVal fontSize As Long)
+    Dim shp As Shape
+    mStep = "button " & nm & " on " & ws.Name
+    On Error Resume Next
+    ws.Shapes(nm).Delete
+    On Error GoTo 0
+    Set shp = ws.Shapes.AddShape(msoShapeRoundedRectangle, l, t, w, h)
+    shp.Name = nm
+    shp.Fill.ForeColor.RGB = clr
+    shp.Line.Visible = msoFalse
+    With shp.TextFrame2
+        .TextRange.Text = caption
+        .TextRange.Font.Size = fontSize
+        .TextRange.Font.Bold = msoTrue
+        .TextRange.Font.Fill.ForeColor.RGB = RGB(255, 255, 255)
+        .VerticalAnchor = msoAnchorMiddle
+        .TextRange.ParagraphFormat.Alignment = msoAlignCenter
+    End With
+    shp.OnAction = macroName
+End Sub
+
+'Writes the Worksheet_Change event into the 06_FINAL_LIST sheet module.
+'Needs: File > Options > Trust Center > Macro Settings > "Trust access to the VBA project object model".
+'If that is off, paste MODULE 2 into the sheet manually (instructions in the guide).
+Private Sub InjectFinalListEvents()
+    Dim cm As Object, code As String
+    On Error GoTo NoAccess
+    Set cm = ThisWorkbook.VBProject.VBComponents(GetWS(SH_FINAL).CodeName).CodeModule
+    If cm.CountOfLines > 0 Then cm.DeleteLines 1, cm.CountOfLines
+    code = "Option Explicit" & vbCrLf & vbCrLf & _
+           "Private Sub Worksheet_Change(ByVal Target As Range)" & vbCrLf & _
+           "    If Target.Row <= " & HDR_FINAL & " Then Exit Sub" & vbCrLf & _
+           "    If Intersect(Target, Me.Columns(4)) Is Nothing Then Exit Sub" & vbCrLf & _
+           "    OnFinalListPersonChanged" & vbCrLf & _
+           "End Sub" & vbCrLf
+    cm.AddFromString code
+    Exit Sub
+NoAccess:
+    MsgBox "Could not add the automatic manual-override event to 06_FINAL_LIST." & vbCrLf & _
+           "Either enable 'Trust access to the VBA project object model' and run Setup again," & vbCrLf & _
+           "or paste MODULE 2 into the 06_FINAL_LIST sheet code window." & vbCrLf & _
+           "(The RECALCULATE button still picks up manual changes either way.)", vbInformation
+End Sub
+
+Private Function EngDate(ByVal d As Date) As String
+    Dim dn As Variant, mn As Variant
+    dn = Array("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    mn = Array("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+    EngDate = dn(Weekday(d, vbMonday) - 1) & ", " & mn(Month(d) - 1) & " " & Day(d) & ", " & Year(d)
+End Function
+
+Private Sub RunGeneration()
+    Dim d As Date, nCrit As Long, nWarn As Long
+    On Error GoTo EH
+    BeginWork
+    Application.Calculate                        'history / matrix formulas up to date
+    LoadSettings
+    SyncRoster                                   'make sure every position has a roster row
+    If Not ReadInputs(d, mIsNight) Then
+        EndWork
+        Exit Sub
+    End If
+    mSelDate = d
+    InitWarnings
+    ClearOutputs
+    GenerateReportPool d, mIsNight               'reports whose deadline falls in this shift
+    GetAvailablePersonnel mIsNight               'positions on duty (roster on 03_DAILY_INPUT)
+    mStaticCount = mNW
+    AllocateState
+    AssignReports
+    RebalanceAssignments
+    CalculateWorkload
+    CheckDeadlines
+    GenerateWarnings
+    WritePoolSheet
+    WriteAssignmentSheet
+    GenerateFinalList
+    UpdateDashboard
+    nCrit = CountSev("CRITICAL")
+    nWarn = CountSev("WARNING")
+    SetStatus "Generated " & Format(Now, "dd-mmm-yyyy hh:nn") & " | " & ShiftTitle() & " | " & mNR & " reports | " & _
+              mNP & " positions | " & nCrit & " critical, " & nWarn & " warnings"
+    EndWork
+    MsgBox ShiftTitle() & " list generated for " & Format(mSelDate, "dddd dd-mmm-yyyy") & "." & vbCrLf & _
+           "Reports: " & mNR & "   Positions on duty: " & mNP & vbCrLf & _
+           "Critical: " & nCrit & "   Warnings: " & nWarn & vbCrLf & vbCrLf & _
+           "See 06_FINAL_LIST and 07_DASHBOARD, or press EXPORT TO EXCEL.", vbInformation, "Reporting List"
+    Exit Sub
+EH:
+    EndWork
+    MsgBox "Unexpected error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+'Date cell blank = automatic.  Shift cell Auto = detected from the clock.
+Private Function ReadInputs(ByRef d As Date, ByRef isNight As Boolean) As Boolean
+    Dim v As Variant, sh As String, autoDate As Date, autoNight As Boolean
+    DetectShift Now, autoDate, autoNight
+    sh = UCase$(Txt(ThisWorkbook.names("In_Shift").RefersToRange.Value))
+    Select Case sh
+        Case "DAY": isNight = False
+        Case "NIGHT": isNight = True
+        Case Else: isNight = autoNight
+    End Select
+    v = ThisWorkbook.names("In_Date").RefersToRange.Value
+    If IsEmpty(v) Then
+        If isNight = autoNight Then d = autoDate Else d = Date
+    ElseIf IsDate(v) Then
+        d = CDate(Int(CDbl(CDate(v))))
+    Else
+        MsgBox "Date must be a valid date (or leave it blank for automatic).", vbExclamation
+        Exit Function
+    End If
+    ReadInputs = True
+End Function
+
+'Day = DAY_START_TIME to NIGHT_START_TIME (06:00-18:00), otherwise Night.
+'Between 00:00 and DAY_START the night shift started on the previous calendar day.
+Private Sub DetectShift(ByVal t As Date, ByRef shiftDate As Date, ByRef isNight As Boolean)
+    Dim m As Long
+    m = Hour(t) * 60 + Minute(t)
+    If m >= cfg.DayStart And m < cfg.NightStart Then
+        isNight = False
+        shiftDate = CDate(Int(CDbl(t)))
+    ElseIf m >= cfg.NightStart Then
+        isNight = True
+        shiftDate = CDate(Int(CDbl(t)))
+    Else
+        isNight = True
+        shiftDate = CDate(Int(CDbl(t)) - 1)
+    End If
+End Sub
+
+Public Sub RefreshRoster()
+    Dim n As Long
+    If Not SheetExists(SH_SET) Then Exit Sub
+    On Error GoTo EH
+    BeginWork
+    n = SyncRoster()
+    EndWork
+    MsgBox n & " position(s) added to the roster.", vbInformation
+    Exit Sub
+EH:
+    EndWork
+    MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+'Adds a roster row (Day = No, Night = No) for every personnel Code that is not yet on the roster.
+Private Function SyncRoster() As Long
+    Dim loP As ListObject, loR As ListObject, aPer As Variant, aRos As Variant
+    Dim cCode As Long, rCode As Long, rDay As Long, rNight As Long
+    Dim i As Long, code As String, newRow As ListRow, n As Long
+    Set loP = GetWS(SH_PERSON).ListObjects(TBL_PERSON)
+    Set loR = GetWS(SH_INPUT).ListObjects(TBL_ROSTER)
+    If loP.DataBodyRange Is Nothing Then Exit Function
+    cCode = ColIdx(loP, "Code")
+    rCode = ColIdx(loR, "Code"): rDay = ColIdx(loR, "Day"): rNight = ColIdx(loR, "Night")
+    aPer = loP.DataBodyRange.Value
+    For i = 1 To UBound(aPer, 1)
+        code = Txt(aPer(i, cCode))
+        If Len(code) > 0 Then
+            If RosterRowOf(loR, rCode, code) = 0 Then
+                Set newRow = loR.ListRows.Add
+                newRow.Range.Cells(1, rCode).Value = code
+                newRow.Range.Cells(1, rDay).Locked = False
+                newRow.Range.Cells(1, rNight).Locked = False
+                n = n + 1
+            End If
+        End If
+    Next i
+    SyncRoster = n
+End Function
+
+Private Function RosterRowOf(loR As ListObject, ByVal rCode As Long, ByVal code As String) As Long
+    Dim a As Variant, i As Long
+    If loR.DataBodyRange Is Nothing Then Exit Function
+    a = loR.DataBodyRange.Value
+    For i = 1 To UBound(a, 1)
+        If StrComp(Txt(a(i, rCode)), code, vbTextCompare) = 0 Then
+            RosterRowOf = i
+            Exit Function
+        End If
+    Next i
+End Function
+
+'==============================================================================
+'  EXPORT : new workbook laid out like the "Distribution List Report" image
+'==============================================================================
+Public Sub ExportToExcel()
+    Dim wb As Workbook, ws As Worksheet, r As Long, p As Long, j As Long, i As Long
+    Dim blockStart As Long, grp As String, totL As Double, totN As Long
+    Dim fillClr As Long, fontClr As Long, rb As Long, fn As Variant, nm As String
+    If Not SheetExists(SH_SET) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    mSilent = True
+    mRecalcOK = False
+    RecalculateAfterManualOverride               'picks up manual edits and reloads the state
+    mSilent = False
+    If Not mRecalcOK Or mNR = 0 Then
+        MsgBox "Nothing to export. Press GENERATE REPORTING LIST first.", vbInformation
+        Exit Sub
+    End If
+    On Error GoTo EH
+    Application.ScreenUpdating = False
+    Set wb = Workbooks.Add(xlWBATWorksheet)
+    Set ws = wb.Worksheets(1)
+    ws.Name = ShiftTitle() & " " & Format(mSelDate, "yyyy-mm-dd")
+    ws.Cells.Font.Name = "Arial"
+    ws.Cells.Font.Size = 10
+    ws.Columns("A").ColumnWidth = 2
+    ws.Columns("B").ColumnWidth = 12
+    ws.Columns("C").ColumnWidth = 12
+    ws.Columns("D").ColumnWidth = 38
+    ws.Columns("E").ColumnWidth = 16
+    ws.Columns("F").ColumnWidth = 18
+    ws.Columns("G").ColumnWidth = 22
+    ws.Columns("H").ColumnWidth = 26
+
+    'title bar
+    With ws.Range("B2:H2")
+        .Merge
+        .Value = ShiftTitle() & " Distribution List Report"
+        .Font.Size = 20: .Font.Bold = True
+        .HorizontalAlignment = xlCenter: .VerticalAlignment = xlCenter
+        .Interior.Color = RGB(191, 191, 191)
+    End With
+    ws.Rows(2).RowHeight = 42
+
+    'summary table
+    ws.Range("F4").Value = "Number of Loads"
+    ws.Range("G4").Value = "Number of Report"
+    ws.Range("F4:G4").Font.Bold = True
+    ws.Range("F4:G4").HorizontalAlignment = xlCenter
+    ws.Range("F4:G4").Borders.LineStyle = xlContinuous
+    r = 5
+    p = 1
+    Do While p <= mNP
+        grp = mP(p).Group
+        blockStart = r
+        Select Case mP(p).role
+            Case "SHIFT": fillClr = RGB(112, 48, 160): fontClr = RGB(255, 255, 255)
+            Case "HYBRID": fillClr = RGB(191, 191, 191): fontClr = RGB(0, 0, 0)
+            Case Else: fillClr = RGB(169, 229, 191): fontClr = RGB(0, 0, 0)
+        End Select
+        j = p
+        Do While j <= mNP
+            If mP(j).Group <> grp Then Exit Do
+            ws.Cells(r, 4).Value = mP(j).PosName
+            ws.Cells(r, 5).Value = mP(j).PName
+            ws.Cells(r, 6).Value = mLoad(j)
+            ws.Cells(r, 7).Value = mCnt(j)
+            totL = totL + mLoad(j)
+            totN = totN + mCnt(j)
+            r = r + 1
+            j = j + 1
+        Loop
+        ws.Cells(blockStart, 2).Value = grp
+        With ws.Range(ws.Cells(blockStart, 2), ws.Cells(r - 1, 3))
+            .Merge
+            .Interior.Color = fillClr: .Font.Color = fontClr
+            .HorizontalAlignment = xlCenter: .VerticalAlignment = xlCenter
+        End With
+        With ws.Range(ws.Cells(blockStart, 4), ws.Cells(r - 1, 4))
+            .Interior.Color = fillClr: .Font.Color = fontClr
+        End With
+        p = j
+    Loop
+    With ws.Range(ws.Cells(r, 2), ws.Cells(r, 5))
+        .Merge
+        .Value = "Total Distribution List Reports"
+        .HorizontalAlignment = xlCenter
+    End With
+    ws.Cells(r, 6).Value = totL
+    ws.Cells(r, 7).Value = totN
+    With ws.Range(ws.Cells(5, 2), ws.Cells(r, 7))
+        .Borders.LineStyle = xlContinuous
+        .HorizontalAlignment = xlCenter
+        .VerticalAlignment = xlCenter
+    End With
+    ws.Range(ws.Cells(5, 6), ws.Cells(r, 6)).NumberFormat = "General"
+    ws.Range(ws.Cells(5, 2), ws.Cells(r, 7)).RowHeight = 22
+
+    'detail table (sorted by time)
+    rb = r + 3
+    With ws.Range(ws.Cells(rb, 2), ws.Cells(rb, 8))
+        .Merge
+        .Value = EngDate(mSelDate) & IIf(mIsNight, "  (Night " & MinToText(cfg.NightStart) & " - " & MinToText(cfg.DayStart) & ")", "")
+        .Font.Bold = True: .Font.Size = 12: .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(110, 110, 110)
+        .HorizontalAlignment = xlCenter
+    End With
+    ws.Rows(rb).RowHeight = 26
+    ws.Range(ws.Cells(rb + 1, 2), ws.Cells(rb + 1, 8)).Value = Array("No", "Time", "Site & Radar", "Number of Loads", "PIC", "Remark", "Additional Note")
+    With ws.Range(ws.Cells(rb + 1, 2), ws.Cells(rb + 1, 8))
+        .Font.Bold = True: .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(110, 110, 110)
+        .HorizontalAlignment = xlCenter
+    End With
+    ws.Rows(rb + 1).RowHeight = 28
+    For i = 1 To mNR
+        r = rb + 1 + i
+        ws.Cells(r, 2).Value = i
+        ws.Cells(r, 3).Value = (mR(i).DeadlineMin Mod 1440) / 1440#
+        ws.Cells(r, 3).NumberFormat = "h:mm"
+        ws.Cells(r, 4).Value = Trim$(mR(i).site & " " & mR(i).radar)
+        ws.Cells(r, 5).Value = mR(i).LoadVal
+        If mAssign(i) > 0 Then ws.Cells(r, 6).Value = mP(mAssign(i)).PName Else ws.Cells(r, 6).Value = "'-"
+        If Len(mR(i).Note) > 0 Then ws.Cells(r, 7).Value = mR(i).Note Else ws.Cells(r, 7).Value = mR(i).RptName
+        If Len(mR(i).addNote) > 0 Then ws.Cells(r, 8).Value = mR(i).addNote Else ws.Cells(r, 8).Value = "'-"
+        ws.Rows(r).RowHeight = 22
+    Next i
+    With ws.Range(ws.Cells(rb + 1, 2), ws.Cells(rb + 1 + mNR, 8))
+        .Borders.LineStyle = xlContinuous
+        .HorizontalAlignment = xlCenter
+        .VerticalAlignment = xlCenter
+    End With
+    ws.Range(ws.Cells(rb + 2, 5), ws.Cells(rb + 1 + mNR, 5)).NumberFormat = "General"
+    ActiveWindow.DisplayGridlines = False
+    Application.ScreenUpdating = True
+
+    nm = "Distribution_List_" & ShiftTitle() & "_" & Format(mSelDate, "yyyy-mm-dd") & ".xlsx"
+    fn = Application.GetSaveAsFilename(InitialFileName:=nm, FileFilter:="Excel Workbook (*.xlsx),*.xlsx", _
+                                       title:="Save the distribution list")
+    If VarType(fn) = vbString Then
+        Application.DisplayAlerts = False
+        wb.SaveAs Filename:=CStr(fn), FileFormat:=xlOpenXMLWorkbook
+        Application.DisplayAlerts = True
+        MsgBox "Saved: " & CStr(fn), vbInformation
+    Else
+        MsgBox "The new workbook is open but not saved yet (use File > Save As).", vbInformation
+    End If
+    Exit Sub
+EH:
+    Application.ScreenUpdating = True
+    Application.DisplayAlerts = True
+    MsgBox "Export error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+'Is a clock time (minutes after midnight) inside the day / night window?
+'A deadline exactly on a boundary (06:00 / 18:00) belongs to the shift that ENDS there (previous shift).
+Private Function InShift(ByVal m As Long, ByVal isNight As Boolean) As Boolean
+    If isNight Then
+        InShift = (m > cfg.NightStart Or m <= cfg.DayStart)
+    Else
+        InShift = (m > cfg.DayStart And m <= cfg.NightStart)
+    End If
+End Function
+
+'Night shift timeline: 18:00 ... 24:00 ... 30:00 (=06:00 next day). Day shift: unchanged.
+Private Function ShiftRel(ByVal m As Long, ByVal isNight As Boolean) As Long
+    If isNight And m <= cfg.DayStart Then ShiftRel = m + 1440 Else ShiftRel = m
+End Function
+
+Private Function ShiftEnd() As Long
+    If mIsNight Then ShiftEnd = cfg.DayStart + 1440 Else ShiftEnd = cfg.NightStart
+End Function
+
+Private Function ShiftTitle() As String
+    If mIsNight Then ShiftTitle = "Nightshift" Else ShiftTitle = "Dayshift"
+End Function
+
+'Start of work on the shift timeline. Blank / outside the shift window = start of the shift.
+Private Function EffectiveStart(ByVal v As Variant, ByVal isNight As Boolean) As Long
+    Dim m As Long, ok As Boolean
+    m = ToMinutes(v, ok)
+    If isNight Then
+        EffectiveStart = cfg.NightStart
+        If ok Then
+            If m >= cfg.NightStart Then
+                EffectiveStart = m
+            ElseIf m < cfg.DayStart Then
+                EffectiveStart = m + 1440
+            End If
+        End If
+    Else
+        EffectiveStart = cfg.DayStart
+        If ok Then
+            If m >= cfg.DayStart And m < cfg.NightStart Then EffectiveStart = m
+        End If
+    End If
+End Function
+
+'Preferred_Role may be a Type (OD, Shift, Hybrid, Midday) or one exact position Code (e.g. SR1)
+Private Function NormPref(ByVal t As String) As String
+    t = UCase$(Trim$(t))
+    If t = "SHIFT REPORTING" Then t = "SHIFT"
+    NormPref = t
+End Function
+
+Private Function PrefOk(ByVal i As Long, ByVal p As Long) As Boolean
+    If Len(mR(i).PrefRole) = 0 Then
+        PrefOk = True
+    ElseIf mR(i).PrefRole = mP(p).role Or mR(i).PrefRole = UCase$(mP(p).PID) Then
+        PrefOk = True
+    End If
+End Function
+
+'========================================================
+' HARD TIME ELIGIBILITY
+'========================================================
+Private Function IsTimeEligible( _
+    ByVal p As Long, _
+    ByVal i As Long) As Boolean
+
+    Dim j As Long
+    Dim cum As Double
+
+    IsTimeEligible = False
+
+    If p < 1 Or p > mNP Then Exit Function
+    If i < 1 Or i > mNR Then Exit Function
+    If mP(p).role = "SPECIAL" Then Exit Function
+
+    'Zero-load reports do not consume work time.
+    If mR(i).LoadVal <= 0 Then
+        IsTimeEligible = True
+        Exit Function
+    End If
+
+    'mR is sorted by deadline ascending. Validate the entire queue for this PIC,
+    'including candidate i, not just whether i can be completed as the first report.
+    cum = mP(p).StartMin
+    For j = 1 To mNR
+        If mAssign(j) = p Or j = i Then
+            If mR(j).LoadVal > 0 Then
+                'HARD RULE 1: the report deadline itself must fall within
+                'this person's working window. For night shift, ShiftRel()
+                'converts after-midnight deadlines to 24:00+.
+                If mP(p).EndMin > 0 Then
+                    If mR(j).DeadlineMin > mP(p).EndMin Then Exit Function
+                End If
+
+                'HARD RULE 2: the person must finish the cumulative queue
+                'by each report deadline (deadline order is already sorted).
+                cum = cum + mR(j).LoadVal * cfg.MinPerLoad
+                If cfg.MinPerLoad > 0 Then
+                    If cum > mR(j).DeadlineMin Then Exit Function
+                End If
+
+                'HARD RULE 3: the cumulative queue must finish by the end
+                'of the person's shift / allowed working time.
+                If mP(p).EndMin > 0 Then
+                    If cum > mP(p).EndMin Then Exit Function
+                End If
+            End If
+        End If
+    Next j
+
+    IsTimeEligible = True
+End Function
+
+'==============================================================================
+'  POSITIONS ON DUTY : 02_PERSONNEL (what the positions are) x roster on 03_DAILY_INPUT (who is on duty)
+'==============================================================================
+'Order: SHIFT, OD, MIDDAY, HYBRID (stable - keeps the order of 02_PERSONNEL inside a type)
+Public Sub SetupReportingSystem()
+    Dim nm As Variant, ws As Worksheet, tmp As Worksheet, shNames As Variant
+    If MsgBox("This (re)creates the 11 sheets and loads SAMPLE data." & vbCrLf & _
+              "Existing sheets with the same names will be DELETED." & vbCrLf & vbCrLf & "Continue?", _
+              vbYesNo + vbExclamation, "Setup Reporting System") <> vbYes Then Exit Sub
+    shNames = Array(SH_TUT, SH_MASTER, SH_PERSON, SH_INPUT, SH_POOL, SH_ASSIGN, SH_FINAL, SH_DASH, SH_SET, SH_HIST, SH_MATRIX)
+    On Error GoTo EH
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.DisplayAlerts = False
+
+    Set tmp = ThisWorkbook.Worksheets.Add(after:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    tmp.Name = "__tmp__"
+    For Each nm In shNames
+        If SheetExists(CStr(nm)) Then
+            On Error Resume Next
+            ThisWorkbook.Worksheets(CStr(nm)).Unprotect
+            On Error GoTo EH
+            ThisWorkbook.Worksheets(CStr(nm)).Delete
+        End If
+    Next nm
+    For Each nm In shNames
+        Set ws = ThisWorkbook.Worksheets.Add(after:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+        ws.Name = CStr(nm)
+    Next nm
+    tmp.Delete
+
+    mStep = "BuildSettingsSheet": BuildSettingsSheet
+    mStep = "BuildMasterSheet": BuildMasterSheet
+    mStep = "BuildPersonnelSheet": BuildPersonnelSheet
+    mStep = "BuildInputSheet": BuildInputSheet
+    mStep = "BuildOutputSheets": BuildOutputSheets
+    mStep = "BuildHistorySheet": BuildHistorySheet
+    mStep = "BuildMatrixSheet": BuildMatrixSheet
+    mStep = "BuildTutorialSheet": BuildTutorialSheet
+    mStep = "names and protection"
+    mStep = "name TodayPersonNames"
+    ThisWorkbook.names.Add Name:="TodayPersonNames", RefersTo:="=OFFSET('" & SH_ASSIGN & _
+        "'!$P$" & (HDR_ASSIGN + 1) & ",0,0,MAX(1,COUNTA('" & SH_ASSIGN & "'!$P$" & (HDR_ASSIGN + 1) & ":$P$300)),1)"
+    ProtectOutputs
+    InjectFinalListEvents
+    Application.Calculate
+    GetWS(SH_INPUT).Activate
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    MsgBox "Setup complete." & vbCrLf & vbCrLf & _
+           "1) Read 00_TUTORIAL (all parameters, buttons, refresh rules)." & vbCrLf & _
+           "2) Each day on 03_DAILY_INPUT: type the names in the ROSTER (Day / Night), then press GENERATE." & vbCrLf & _
+           "Date blank + Shift Auto = the macro detects the current shift from the clock.", vbInformation
+    Exit Sub
+EH:
+    Application.DisplayAlerts = True
+    Application.EnableEvents = True
+    Application.ScreenUpdating = True
+    MsgBox "Setup failed: " & Err.Number & " - " & Err.Description & vbCrLf & "Step: " & mStep, vbCritical
+End Sub
+
+Private Sub BuildSettingsSheet()
+    Dim ws As Worksheet, lo As ListObject, r As Long, lists As Variant, j As Long, k As Long, items As Variant
+    Set ws = GetWS(SH_SET)
+    ws.Tab.Color = RGB(128, 128, 128)
+    ws.Range("A1").Value = "SETTINGS - change values in column B (the code reads them by Key; never rename the Keys)"
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 13
+    PutRow ws, 3, Array("Key", "Value", "Description")
+    r = 4
+    PutRow ws, r, Array("SHIFT_MAX_LOAD", 10.5, "Default max load of a SHIFT position (x load scale when LOAD_MODE = History)"): r = r + 1
+    PutRow ws, r, Array("OD_MAX_LOAD", 7.5, "Default max load of an OD position (x load scale when LOAD_MODE = History)"): r = r + 1
+    PutRow ws, r, Array("HYBRID_MAX_LOAD", 3.5, "Default max load of a HYBRID position (x load scale when LOAD_MODE = History)"): r = r + 1
+    PutRow ws, r, Array("MIDDAY_MAX_LOAD", 3.5, "Default max load of a MIDDAY position (x load scale when LOAD_MODE = History)"): r = r + 1
+    PutRow ws, r, Array("DAY_START_TIME", HM("06:00"), "Dayshift starts (day = DAY_START_TIME until NIGHT_START_TIME)"): r = r + 1
+    PutRow ws, r, Array("NIGHT_START_TIME", HM("18:00"), "Nightshift starts (night = NIGHT_START_TIME until next DAY_START_TIME)"): r = r + 1
+    PutRow ws, r, Array("BIWEEKLY_REFERENCE_DATE", DateSerial(2026, 10, 19), "First day (use a Monday) of a WEEK A. Weeks alternate A/B from here."): r = r + 1
+    PutRow ws, r, Array("ROLE_PENALTY", 100, "Penalty when a report is NOT given to its Preferred_Role"): r = r + 1
+    PutRow ws, r, Array("MINUTES_PER_LOAD", 60, "Minutes of work in 1.0 load; used to project finish time vs deadline (0 = disable deadline check)"): r = r + 1
+    PutRow ws, r, Array("DEADLINE_WINDOW_MIN", 90, "Window (minutes) used to measure deadline concentration"): r = r + 1
+    PutRow ws, r, Array("W_TOTAL", 6, "Weight: total workload balance"): r = r + 1
+    PutRow ws, r, Array("W_DEADLINE", 3, "Weight: deadline concentration balance"): r = r + 1
+    PutRow ws, r, Array("W_COUNT", 3, "Weight: number-of-reports balance between PICs"): r = r + 1
+    PutRow ws, r, Array("CONT_PENALTY", 5, "Penalty per different site a position must cover (continuity)"): r = r + 1
+    PutRow ws, r, Array("CAP_PENALTY", 100000, "Penalty per 1.0 load above a position's maximum"): r = r + 1
+    PutRow ws, r, Array("DEADLINE_PENALTY", 50000, "Penalty per report projected to finish after its deadline"): r = r + 1
+    PutRow ws, r, Array("REBALANCE_MAX_PASSES", 20, "Maximum rebalance passes"): r = r + 1
+    PutRow ws, r, Array("WARN_UTIL_PCT", 90, "Yellow warning when a position reaches this % of capacity"): r = r + 1
+    PutRow ws, r, Array("CONC_WARN_LOAD", 3, "Warn when one position has more than this load due inside DEADLINE_WINDOW_MIN"): r = r + 1
+    PutRow ws, r, Array("EARLY_CUTOFF_1", HM("10:00"), "Dashboard column 'Load due by' (1)"): r = r + 1
+    PutRow ws, r, Array("EARLY_CUTOFF_2", HM("12:00"), "Dashboard column 'Load due by' (2)"): r = r + 1
+    PutRow ws, r, Array("MIN_GAP_MIN", 30, "Minimum minutes between the deadlines of two reports of the same PIC (0 = off)"): r = r + 1
+    PutRow ws, r, Array("GAP_PENALTY", 150, "Penalty per pair of back-to-back reports of one PIC (closer than MIN_GAP_MIN)"): r = r + 1
+    PutRow ws, r, Array("END_PENALTY", 100000, "Penalty per hour a position finishes after its Max_End_Time (02_PERSONNEL)"): r = r + 1
+    PutRow ws, r, Array("REOPT_PASSES", 60, "Rebalance passes used by ITERATE AGAIN"): r = r + 1
+    PutRow ws, r, Array("LOAD_MODE", "History", "History = report load from 10_LOAD_MATRIX (capacity follows the load scale); Manual = Load column of the master"): r = r + 1
+    PutRow ws, r, Array("W_HARD", 2, "Weight: spread hard reports (high matrix score) over different PICs (0 = off)"): r = r + 1
+    PutRow ws, r, Array("HARD_PREF_TYPE", "", "Role type (SHIFT / OD / HYBRID / MIDDAY) preferred by hard reports that have no Preferred_Role; blank = off"): r = r + 1
+    PutRow ws, r, Array("HARD_PREF_WEIGHT", 1, "Multiplier of ROLE_PENALTY for that hard-report preference"): r = r + 1
+    Set lo = MakeTable(ws, r - 4, 3, TBL_SET, 3)
+    ws.Range("B8:B9").NumberFormat = "hh:mm"
+    ws.Range("B10").NumberFormat = "dd-mmm-yyyy"
+    ws.Range("B22:B23").NumberFormat = "hh:mm"
+    ws.Columns(1).ColumnWidth = 26: ws.Columns(2).ColumnWidth = 14: ws.Columns(3).ColumnWidth = 85
+    ws.Range("B4:B31").HorizontalAlignment = xlRight
+
+    'dropdown lists (kept on the sheet so validation is locale independent)
+    lists = Array("Frequency", "Role", "Preferred_Role", "YesNo", "ShiftSel", "HistStatus", "Trend", "Conn", "Diff", "LoadMode", "Shift2")
+    ws.Range("E1").Value = "Dropdown lists (used for data validation)"
+    ws.Range("E1").Font.Bold = True
+    For j = 0 To 10
+        ws.Cells(3, 5 + j).Value = lists(j)
+        ws.Cells(3, 5 + j).Font.Bold = True
+        Select Case j
+            Case 0: items = Array("Daily", "Weekly", "Biweekly")
+            Case 1: items = Array("SHIFT", "OD", "HYBRID", "MIDDAY", "SPECIAL")
+            Case 2: items = Array("OD", "Shift", "Hybrid", "Midday")
+            Case 3: items = Array("Yes", "No")
+            Case 4: items = Array("Auto", "Day", "Night")
+            Case 5: items = Array("Done", "Unable")
+            Case 6: items = Array(1, 2, 3, 4)
+            Case 7: items = Array("Poor", "Fair", "Good")
+            Case 8: items = Array(1, 2, 3)
+            Case 9: items = Array("History", "Manual")
+            Case Else: items = Array("Day", "Night")
+        End Select
+        For k = 0 To UBound(items)
+            ws.Cells(4 + k, 5 + j).Value = items(k)
+        Next k
+        ThisWorkbook.names.Add Name:="List_" & lists(j), RefersTo:="='" & SH_SET & "'!" & _
+            ws.Range(ws.Cells(4, 5 + j), ws.Cells(4 + UBound(items), 5 + j)).Address
+        ws.Columns(5 + j).ColumnWidth = 15
+    Next j
+    ListValidation ws.Range("B28"), "List_LoadMode"
+End Sub
+
+
+Private Sub GenerateReportPool(ByVal d As Date, ByVal isNight As Boolean)
+    Dim lo As ListObject, arr As Variant, seen As Collection, rd As Date
+    Dim cID As Long, cSite As Long, cRadar As Long, cName As Long, cFreq As Long, cDet As Long
+    Dim cDl As Long, cLoad As Long, cPref As Long, cNote As Long, cAct As Long
+    Dim cPrio As Long, cAsg As Long, cAdd As Long
+    Dim i As Long, n As Long, id As String, st As Long, mins As Long, ok As Boolean, ld As Double
+    Dim pw As Double, fixedTo As String, hs As Double, isH As Boolean, ma As Double, hh As Double, hb As Boolean
+
+    mNR = 0
+    ReDim mR(0 To 0)
+    If cfg.LoadHist Then LoadMatrixCache
+    Set lo = GetWS(SH_MASTER).ListObjects(TBL_MASTER)
+    If lo.DataBodyRange Is Nothing Then
+        AddWarn "DATA", "WARNING", "01_MASTER_REPORT is empty."
+        Exit Sub
+    End If
+    cID = ColIdx(lo, "Report_ID"): cSite = ColIdx(lo, "Site"): cRadar = ColIdx(lo, "Radar")
+    cName = ColIdx(lo, "Report_Name"): cFreq = ColIdx(lo, "Frequency"): cDet = ColIdx(lo, "Schedule_Detail")
+    cDl = ColIdx(lo, "Deadline"): cLoad = ColIdx(lo, "Load"): cPref = ColIdx(lo, "Preferred_Role")
+    cAct = ColIdx(lo, "Active")
+    cNote = ColIdxOpt(lo, "Remark")
+    If cNote = 0 Then cNote = ColIdxOpt(lo, "Special_Note")
+    cAdd = ColIdxOpt(lo, "Additional_Note")
+    cPrio = ColIdxOpt(lo, "Role_Priority")
+    cAsg = ColIdxOpt(lo, "Assign_To")
+
+    arr = lo.DataBodyRange.Value
+    ReDim mR(0 To UBound(arr, 1))
+    Set seen = New Collection
+    For i = 1 To UBound(arr, 1)
+        id = Txt(arr(i, cID))
+        If Len(id) > 0 Then
+            If IsYes(arr(i, cAct)) Then                              'inactive reports removed
+                If Not TryAddKey(seen, id) Then                      'no duplicate Report_ID
+                    AddWarn "DATA", "WARNING", "Duplicate Report_ID '" & id & "' - duplicate row ignored."
+                Else
+                    mins = ToMinutes(arr(i, cDl), ok)
+                    If Not ok Then
+                        mins = 1439
+                        AddWarn "DATA", "WARNING", "Report " & id & ": invalid Deadline - assumed 23:59."
+                    End If
+                    If InShift(mins, isNight) Then                   'deadline belongs to this shift
+                        rd = d
+                        If isNight And mins <= cfg.DayStart Then rd = d + 1   'after midnight = next calendar day
+                        st = ReportDueStatus(Txt(arr(i, cFreq)), Txt(arr(i, cDet)), rd)
+                        If st < 0 Then
+                            AddWarn "DATA", "WARNING", "Report " & id & ": unrecognised Frequency / Schedule_Detail ('" & _
+                                    Txt(arr(i, cFreq)) & "' / '" & Txt(arr(i, cDet)) & "') - report excluded."
+                        ElseIf st = 1 Then
+                            n = n + 1
+                            fixedTo = ""
+                            If cAsg > 0 Then fixedTo = UCase$(Txt(arr(i, cAsg)))
+                            ld = 1
+                            If Not IsEmpty(arr(i, cLoad)) Then
+                                If IsNumeric(arr(i, cLoad)) Then ld = CDbl(arr(i, cLoad))
+                            End If
+                            If ld < 0 Then
+                                ld = 1
+                                AddWarn "DATA", "WARNING", "Report " & id & ": invalid Load - assumed 1.0."
+                            End If
+                            If Len(fixedTo) > 0 Then ld = 0         'fixed reports never add load
+                            hs = 0: isH = False
+                            If cfg.LoadHist And Len(fixedTo) = 0 Then       'load from 10_LOAD_MATRIX
+                                If MatrixInfo(id, ma, hh, hb) Then
+                                    ld = ma: hs = hh: isH = hb
+                                End If
+                            End If
+                            pw = 1
+                            If cPrio > 0 Then
+                                If Not IsEmpty(arr(i, cPrio)) Then
+                                    If IsNumeric(arr(i, cPrio)) Then pw = CDbl(arr(i, cPrio))
+                                End If
+                            End If
+                            If pw < 0 Then pw = 1
+                            With mR(n)
+                                .id = id
+                                .site = Txt(arr(i, cSite))
+                                .radar = Txt(arr(i, cRadar))
+                                .RptName = Txt(arr(i, cName))
+                                .freq = Txt(arr(i, cFreq))
+                                .DeadlineMin = ShiftRel(mins, isNight)   'night: after-midnight times become 24:00+
+                                .LoadVal = ld
+                                .PrefTxt = Txt(arr(i, cPref))
+                                .PrefRole = NormPref(.PrefTxt)
+                                .PrefWeight = pw
+                                .HardScore = hs
+                                .IsHard = isH
+                                If isH And Len(cfg.HardPrefType) > 0 And Len(.PrefTxt) = 0 Then
+                                    .PrefTxt = cfg.HardPrefType         'hard report without own preference
+                                    .PrefRole = NormPref(.PrefTxt)
+                                    .PrefWeight = cfg.HardPrefWeight
+                                End If
+                                .fixedTo = fixedTo
+                                .Note = Txt(arr(i, cNote))
+                                If cAdd > 0 Then .addNote = Txt(arr(i, cAdd))
+                            End With
+                        End If
+                    End If
+                End If
+            End If
+        End If
+    Next i
+    mNR = n
+    If mNR = 0 Then AddWarn "DATA", "WARNING", "No reports are due in this shift (" & Format(d, "dd-mmm-yyyy") & ")."
+    SortReports
+End Sub
+
+Private Function ColIdxOpt(lo As ListObject, ByVal colName As String) As Long
+    On Error Resume Next
+    ColIdxOpt = lo.ListColumns(colName).Index
+    On Error GoTo 0
+End Function
+
+'-1 = Schedule_Detail holds no day range, 1 = today inside "Monday - Friday", 0 = outside
+Private Function DayRangeStatus(ByVal det As String, ByVal wd As Long) As Long
+    Dim t As String, parts As Variant, a As Long, b As Long
+    DayRangeStatus = -1
+    t = Replace(det, " to ", "-")
+    t = Replace(t, "sampai", "-")
+    t = Replace(t, "s/d", "-")
+    If InStr(t, "-") = 0 Then Exit Function
+    parts = Split(t, "-")
+    If UBound(parts) <> 1 Then Exit Function
+    a = WeekdayOfText(CStr(parts(0)))
+    b = WeekdayOfText(CStr(parts(1)))
+    If a = 0 Or b = 0 Then Exit Function
+    If a <= b Then
+        If wd >= a And wd <= b Then DayRangeStatus = 1 Else DayRangeStatus = 0
+    Else                                         'wraps over the weekend, e.g. Friday - Monday
+        If wd >= a Or wd <= b Then DayRangeStatus = 1 Else DayRangeStatus = 0
+    End If
+End Function
+
+Private Function WeekdayOfText(ByVal t As String) As Long
+    Dim w As Long
+    For w = 1 To 7
+        If MatchesWeekday(t, w) Then
+            WeekdayOfText = w
+            Exit Function
+        End If
+    Next w
+End Function
+
+'Returns 1 = due today, 0 = not due, -1 = cannot interpret Frequency/Schedule_Detail
+Private Function ReportDueStatus(ByVal freq As String, ByVal detail As String, ByVal d As Date) As Long
+    Dim f As String, det As String, dn As String, wd As Long, rng As Long
+    Dim wkIdx As Long, isWeekA As Boolean, hasA As Boolean, hasB As Boolean
+    f = UCase$(Trim$(freq))
+    det = LCase$(Trim$(detail))
+    wd = Weekday(d, vbMonday)                   '1 = Monday ... 7 = Sunday
+    rng = DayRangeStatus(det, wd)               'optional "Monday - Friday" style range
+    Select Case f
+        Case "DAILY"
+            If rng >= 0 Then
+                ReportDueStatus = rng
+            ElseIf InStr(det, "weekday") > 0 Then
+                ReportDueStatus = IIf(wd <= 5, 1, 0)
+            ElseIf InStr(det, "weekend") > 0 Then
+                ReportDueStatus = IIf(wd >= 6, 1, 0)
+            ElseIf HasAnyWeekday(det) Then      'e.g. "Monday, Wednesday"
+                ReportDueStatus = IIf(MatchesWeekday(det, wd), 1, 0)
+            Else
+                ReportDueStatus = 1
+            End If
+        Case "WEEKLY"
+            If rng >= 0 Then
+                ReportDueStatus = rng
+            ElseIf InStr(det, "every day") > 0 Or InStr(det, "daily") > 0 Then
+                ReportDueStatus = 1
+            ElseIf Not HasAnyWeekday(det) Then
+                ReportDueStatus = -1
+            ElseIf MatchesWeekday(det, wd) Then
+                ReportDueStatus = 1
+            Else
+                ReportDueStatus = 0
+            End If
+        Case "BIWEEKLY"
+            dn = Replace(Replace(det, " ", ""), "-", "")
+            hasA = (InStr(dn, "weeka") > 0)
+            hasB = (InStr(dn, "weekb") > 0)
+            If hasA = hasB Then                 'neither or both -> cannot interpret
+                ReportDueStatus = -1
+            Else
+                'Week index counted from BIWEEKLY_REFERENCE_DATE (first day of a Week A)
+                wkIdx = Int((Int(CDbl(d)) - Int(CDbl(cfg.BiweeklyRef))) / 7)
+                isWeekA = ((wkIdx Mod 2) = 0)
+                If isWeekA <> hasA Then
+                    ReportDueStatus = 0
+                ElseIf rng >= 0 Then
+                    ReportDueStatus = rng
+                ElseIf HasAnyWeekday(det) Then  'e.g. "Week A Friday"
+                    ReportDueStatus = IIf(MatchesWeekday(det, wd), 1, 0)
+                Else                            'default: weekday of the reference date
+                    ReportDueStatus = IIf(wd = Weekday(cfg.BiweeklyRef, vbMonday), 1, 0)
+                End If
+            End If
+        Case Else
+            ReportDueStatus = -1
+    End Select
+End Function
+
+'==============================================================================
+'  POSITIONS ON DUTY : 02_PERSONNEL (positions) x roster on 03_DAILY_INPUT (names)
+'  A position is on duty in this shift when its Day / Night cell holds a name.
+'==============================================================================
+Private Function IsOffName(ByVal s As String) As Boolean
+    Select Case LCase$(Trim$(s))
+        Case "", "off", "no", "-", "n/a", "libur", "x": IsOffName = True
+    End Select
+End Function
+
+'Latest allowed finish on the shift timeline (night: after-midnight times become 24:00+). 0 = no limit.
+Private Function EffectiveEnd(ByVal v As Variant, ByVal isNight As Boolean) As Long
+    Dim m As Long, ok As Boolean
+    m = ToMinutes(v, ok)
+    If Not ok Then Exit Function
+    If isNight And m <= cfg.DayStart Then EffectiveEnd = m + 1440 Else EffectiveEnd = m
+End Function
+
+Private Sub GetAvailablePersonnel(ByVal isNight As Boolean)
+    Dim loP As ListObject, loR As ListObject, aPer As Variant, aRos As Variant
+    Dim cCode As Long, cPos As Long, cGrp As Long, cType As Long, cMax As Long, cAct As Long, cSt As Long
+    Dim cEnd As Long, cBias As Long, rCode As Long, rDay As Long, rNight As Long
+    Dim i As Long, j As Long, r As Long, code As String, tp As String, mx As Double, who As String
+    Dim nShift As Long, seen As Collection, bias As Double, dup() As Boolean, enT As Long
+
+    mNP = 0
+    ReDim mP(0 To 16)
+    Set loP = GetWS(SH_PERSON).ListObjects(TBL_PERSON)
+    Set loR = GetWS(SH_INPUT).ListObjects(TBL_ROSTER)
+    If loP.DataBodyRange Is Nothing Or loR.DataBodyRange Is Nothing Then
+        AddWarn "CAPACITY", "CRITICAL", "02_PERSONNEL or the roster on 03_DAILY_INPUT is empty - no personnel available."
+        Exit Sub
+    End If
+    cCode = ColIdx(loP, "Code"): cPos = ColIdx(loP, "Position_Name"): cGrp = ColIdx(loP, "Group")
+    cType = ColIdx(loP, "Type"): cMax = ColIdx(loP, "Max_Load"): cAct = ColIdx(loP, "Active"): cSt = ColIdx(loP, "Start_Time")
+    cEnd = ColIdxOpt(loP, "Max_End_Time"): cBias = ColIdxOpt(loP, "Load_Bias")
+    rCode = ColIdx(loR, "Code"): rDay = ColIdx(loR, "Day"): rNight = ColIdx(loR, "Night")
+    aPer = loP.DataBodyRange.Value
+    aRos = loR.DataBodyRange.Value
+    Set seen = New Collection
+
+    For i = 1 To UBound(aPer, 1)
+        code = Txt(aPer(i, cCode))
+        If Len(code) > 0 Then
+            If Not TryAddKey(seen, code) Then
+                AddWarn "STAFF", "WARNING", "Duplicate Code '" & code & "' in 02_PERSONNEL - second row ignored."
+            Else
+                r = FindRow(aRos, rCode, code)
+                who = ""
+                If r > 0 Then
+                    If isNight Then who = Txt(aRos(r, rNight)) Else who = Txt(aRos(r, rDay))
+                End If
+                If IsOffName(who) Then who = ""
+                If Len(who) > 0 Then
+                    tp = NormRole(Txt(aPer(i, cType)))
+                    If Not IsYes(aPer(i, cAct)) Then
+                        AddWarn "STAFF", "INFO", "Position " & code & " is inactive in 02_PERSONNEL - excluded."
+                    ElseIf Len(tp) = 0 Then
+                        AddWarn "STAFF", "WARNING", "Position " & code & ": Type must be SHIFT, OD, HYBRID, MIDDAY or SPECIAL - excluded."
+                    Else
+                        mx = 0
+                        If Not IsEmpty(aPer(i, cMax)) Then
+                            If IsNumeric(aPer(i, cMax)) Then mx = CDbl(aPer(i, cMax))
+                        End If
+                        If mx <= 0 Then mx = RoleDefaultMax(tp)
+                        bias = 0
+                        If cBias > 0 Then
+                            If Not IsEmpty(aPer(i, cBias)) Then
+                                If IsNumeric(aPer(i, cBias)) Then bias = CDbl(aPer(i, cBias))
+                            End If
+                        End If
+                        enT = 0
+                        If cEnd > 0 Then enT = EffectiveEnd(aPer(i, cEnd), isNight)
+                        AddPerson code, tp, Txt(aPer(i, cGrp)), Txt(aPer(i, cPos)), mx, _
+                                  EffectiveStart(aPer(i, cSt), isNight), enT, bias, who
+                        If tp = "SHIFT" Then nShift = nShift + 1
+                    End If
+                End If
+            End If
+        End If
+    Next i
+
+    If nShift <> 3 Then AddWarn "STAFF", "WARNING", "Expected 3 Shift Reporting positions on duty but " & nShift & " have a name on the roster."
+    If mNP = 0 Then AddWarn "CAPACITY", "CRITICAL", "Nobody is on the roster for this shift - reports cannot be assigned."
+
+    'unique display names (manual override works by name): same name twice -> add the position code
+    If mNP > 1 Then
+        ReDim dup(1 To mNP)
+        For i = 1 To mNP - 1
+            For j = i + 1 To mNP
+                If StrComp(mP(i).PName, mP(j).PName, vbTextCompare) = 0 Then
+                    dup(i) = True: dup(j) = True
+                End If
+            Next j
+        Next i
+        For i = 1 To mNP
+            If dup(i) Then mP(i).PName = mP(i).PName & " (" & mP(i).PID & ")"
+        Next i
+    End If
+    SortPersonnel
+End Sub
+
+Private Sub AddPerson(ByVal code As String, ByVal tp As String, ByVal grp As String, ByVal pos As String, _
+                      ByVal mx As Double, ByVal st As Long, ByVal en As Long, ByVal bias As Double, ByVal who As String)
+    mNP = mNP + 1
+    If mNP > UBound(mP) Then ReDim Preserve mP(0 To mNP + 8)
+    With mP(mNP)
+        .PID = code: .PName = who: .Person = who: .role = tp: .Group = grp: .PosName = pos
+        .MaxLoad = mx: .StartMin = st: .EndMin = en: .LoadBias = bias
+    End With
+End Sub
+
+'Order: SHIFT, OD, MIDDAY, HYBRID, SPECIAL (stable - keeps the order of 02_PERSONNEL inside a type)
+Private Sub SortPersonnel()
+    Dim i As Long, j As Long, tmp As TPerson
+    For i = 2 To mNP
+        tmp = mP(i)
+        j = i - 1
+        Do While j >= 1
+            If RoleRank(mP(j).role) > RoleRank(tmp.role) Then
+                mP(j + 1) = mP(j)
+                j = j - 1
+            Else
+                Exit Do
+            End If
+        Loop
+        mP(j + 1) = tmp
+    Next i
+End Sub
+
+Private Function RoleRank(ByVal role As String) As Long
+    Select Case role
+        Case "SHIFT": RoleRank = 1
+        Case "OD": RoleRank = 2
+        Case "MIDDAY": RoleRank = 3
+        Case "HYBRID": RoleRank = 4
+        Case Else: RoleRank = 5
+    End Select
+End Function
+
+Private Function PersonByCode(ByVal code As String) As Long
+    Dim p As Long
+    If Len(code) = 0 Then Exit Function
+    For p = 1 To mNP
+        If StrComp(mP(p).PID, code, vbTextCompare) = 0 Then
+            PersonByCode = p
+            Exit Function
+        End If
+    Next p
+End Function
+
+Private Sub AssignReports()
+    Dim i As Long, best As Long, sc As Double
+    'fixed reports (Assign_To) go straight to their PIC; they never add load
+    For i = 1 To mNR
+        If Len(mR(i).fixedTo) > 0 Then
+            mType(i) = "FIXED"
+            mAssign(i) = PersonByCode(mR(i).fixedTo)
+        End If
+    Next i
+    If mNP = 0 Then Exit Sub
+    For i = 1 To mNR
+        If mType(i) <> "FIXED" Then
+            best = PickBestPerson(i, sc)
+            mAssign(i) = best
+            mScore(i) = sc
+            mType(i) = "AUTO"
+        End If
+    Next i
+End Sub
+
+'Lowest score wins; ties -> person with the smaller load. SPECIAL positions never take automatic reports.
+Private Function PickBestPerson(ByVal i As Long, ByRef bestScore As Double) As Long
+    Dim p As Long, best As Long, sc As Double
+
+    best = 0
+    bestScore = 0
+
+    For p = 1 To mNP
+        If mP(p).role <> "SPECIAL" Then
+            If IsTimeEligible(p, i) Then
+                sc = CalculateCandidateScore(p, i)
+                If best = 0 Then
+                    best = p
+                    bestScore = sc
+                ElseIf sc < bestScore - 0.000001 Then
+                    best = p
+                    bestScore = sc
+                ElseIf Abs(sc - bestScore) <= 0.000001 Then
+                    If PersonLoadNow(p) < PersonLoadNow(best) Then
+                        best = p
+                        bestScore = sc
+                    End If
+                End If
+            End If
+        End If
+    Next p
+
+    PickBestPerson = best
+End Function
+
+Private Function PersonLoadNow(ByVal p As Long) As Double
+    Dim j As Long
+    For j = 1 To mNR
+        If mAssign(j) = p Then PersonLoadNow = PersonLoadNow + mR(j).LoadVal
+    Next j
+End Function
+
+'Cost of one person's workload = sum of components (see the tutorial sheet).
+'The person's reports = all j with mAssign(j)=p (except skipIdx) plus addIdx.
+'Reports are sorted by deadline, so this loop walks them in deadline order.
+'Zero-load reports (fixed / Load 0) are ignored: they never change any cost.
+Private Function PersonCostEx(ByVal p As Long, _
+                              ByVal skipIdx As Long, _
+                              ByVal addIdx As Long, _
+                              ByRef cCap As Double, _
+                              ByRef cLate As Double, _
+                              ByRef cTot As Double, _
+                              ByRef cDl As Double, _
+                              ByRef cRole As Double, _
+                              ByRef cCont As Double, _
+                              ByRef cCount As Double) As Double
+    Dim j As Long, k As Long, m As Long, sIdx As Long, nSites As Long, lateCnt As Long, gapCnt As Long
+    Dim loadSum As Double, cum As Double, mx As Double, over As Double
+    Dim lateMin As Double, fw As Double, sumSq As Double, found As Boolean
+    Dim endCost As Double, biasCost As Double, hardSum As Double, hardCost As Double
+    Dim countSum As Double, targetCount As Double, totalCap As Double
+    Dim countRatio As Double
+
+    cCap = 0: cLate = 0: cTot = 0: cDl = 0
+    cRole = 0: cCont = 0: cCount = 0
+    mx = mP(p).MaxLoad
+    cum = mP(p).StartMin
+    For j = 1 To mNR
+        If (mAssign(j) = p And j <> skipIdx) Or j = addIdx Then
+            If mR(j).LoadVal > 0 Then
+                k = k + 1
+                mScrDl(k) = mR(j).DeadlineMin
+                mScrLd(k) = mR(j).LoadVal
+                loadSum = loadSum + mR(j).LoadVal
+                If mR(j).IsHard Then hardSum = hardSum + mR(j).LoadVal
+                cum = cum + mR(j).LoadVal * cfg.MinPerLoad          'projected finish time
+                If cfg.MinPerLoad > 0 Then
+                    If cum > mR(j).DeadlineMin Then
+                        lateCnt = lateCnt + 1
+                        lateMin = lateMin + (cum - mR(j).DeadlineMin)
+                    End If
+                End If
+                'role preference, scaled by the report's Role_Priority
+                If Not PrefOk(j, p) Then cRole = cRole + cfg.RolePenalty * mR(j).PrefWeight
+                found = False
+                For sIdx = 1 To nSites
+                    If mScrSite(sIdx) = mR(j).site Then
+                        found = True
+                        Exit For
+                    End If
+                Next sIdx
+                If Not found Then
+                    nSites = nSites + 1
+                    mScrSite(nSites) = mR(j).site
+                End If
+            End If
+        End If
+    Next j
+'Priority 0.5: BALANCED REPORT COUNT
+    countSum = k
+
+'Total capacity of all active non-special personnel
+    totalCap = 0
+    For j = 1 To mNP
+        If mP(j).role <> "SPECIAL" And mP(j).MaxLoad > 0 Then
+            totalCap = totalCap + mP(j).MaxLoad
+        End If
+    Next j
+
+    If totalCap > 0 And mP(p).MaxLoad > 0 Then
+
+    'Expected report count proportional to individual capacity
+        targetCount = mNR * mP(p).MaxLoad / totalCap
+
+        If targetCount < 1 Then targetCount = 1
+
+    'Penalize both too few and too many reports
+        countRatio = countSum / targetCount
+        cCount = cfg.WCount * 100 * (countRatio - 1) ^ 2
+
+    Else
+        cCount = 0
+    End If
+
+    'Priority 1: capacity (soft, but extremely expensive)
+    over = loadSum - mx
+    If over > 0.000001 Then cCap = cfg.CapPenalty * over
+    'Latest allowed finish time of this position (Max_End_Time): penalty per hour beyond it
+    If mP(p).EndMin > 0 And cfg.MinPerLoad > 0 And k > 0 Then
+        If cum > mP(p).EndMin Then endCost = cfg.EndPenalty * (cum - mP(p).EndMin) / 60
+    End If
+    'Priority 2: deadline feasibility
+    cLate = cfg.DeadlinePenalty * lateCnt + lateMin
+    'Priority 3: total workload balance (utilisation squared spreads load evenly)
+    'Priority 3: balance utilisation around an 80% target
+    If mx > 0 Then
+        cTot = cfg.WTotal * 100 * ((loadSum / mx) - 0.8) ^ 2
+    Else
+        cTot = cfg.WTotal * loadSum * 100
+    End If
+    'Priority 4: deadline concentration = load due inside a forward window of each report
+    For j = 1 To k
+        fw = 0
+        For m = j To k
+            If mScrDl(m) - mScrDl(j) > cfg.WindowMin Then Exit For
+            fw = fw + mScrLd(m)
+        Next m
+        sumSq = sumSq + fw * fw
+    Next j
+    If mx > 0 Then
+        cDl = cfg.WDeadline * 100 * sumSq / (mx * mx)
+    Else
+        cDl = cfg.WDeadline * 100 * sumSq
+    End If
+    'No back-to-back reports: consecutive deadlines of one PIC must be >= MIN_GAP_MIN apart
+    For j = 2 To k
+        If mScrDl(j) - mScrDl(j - 1) < cfg.MinGapMin Then gapCnt = gapCnt + 1
+    Next j
+    'Role bias (Load_Bias in 02_PERSONNEL): points per 1.0 load; positive = avoid, negative = prefer
+    biasCost = mP(p).LoadBias * loadSum
+    'Priority 6: continuity - fewer different sites per person
+    cCont = cfg.ContPenalty * nSites
+    'Matrix: reports with a high matrix score (hard reports) should not pile up on one PIC
+    If cfg.WHard > 0 And hardSum > 0 Then
+        If mx > 0 Then
+            hardCost = cfg.WHard * 100 * (hardSum / mx) * (hardSum / mx)
+        Else
+            hardCost = cfg.WHard * 100 * hardSum
+        End If
+    End If
+    PersonCostEx = cCap + cLate + cTot + cDl + cRole + cCont + _
+               cCount + cfg.GapPenalty * gapCnt + endCost + _
+               biasCost + hardCost
+End Function
+
+'==============================================================================
+'  STEP 8 : REBALANCE (local search; MANUAL and FIXED reports are never moved)
+'==============================================================================
+Private Sub RebalanceAssignments()
+    RebalancePasses cfg.maxPasses
+End Sub
+
+Private Sub RebalancePasses(ByVal maxPasses As Long)
+    Dim pass As Long, improved As Boolean, i As Long, j As Long, q As Long
+    Dim p0 As Long, bestQ As Long, bestDelta As Double, delta As Double
+    Dim before As Double, after As Double
+
+    If mNP < 2 Or mNR < 1 Then Exit Sub
+
+    For pass = 1 To maxPasses
+        improved = False
+
+        'Single moves: enforce hard deadline eligibility before accepting a move.
+        For i = 1 To mNR
+            If mType(i) = "AUTO" And mAssign(i) > 0 Then
+                p0 = mAssign(i)
+                bestQ = 0: bestDelta = -0.000001
+
+                For q = 1 To mNP
+                    If q <> p0 And mP(q).role <> "SPECIAL" Then
+                        before = PersonCost(p0, 0, 0) + PersonCost(q, 0, 0)
+                        mAssign(i) = q
+
+                        If IsTimeEligible(q, i) Then
+                            after = PersonCost(p0, 0, 0) + PersonCost(q, 0, 0)
+                            delta = after - before
+                            If delta < bestDelta Then
+                                bestDelta = delta
+                                bestQ = q
+                            End If
+                        End If
+
+                        mAssign(i) = p0
+                    End If
+                Next q
+
+                If bestQ > 0 Then
+                    mAssign(i) = bestQ
+                    improved = True
+                End If
+            End If
+        Next i
+
+        'Swaps: both resulting PIC queues must remain deadline-feasible.
+        For i = 1 To mNR - 1
+            For j = i + 1 To mNR
+                If mType(i) = "AUTO" And mType(j) = "AUTO" Then
+                    If mAssign(i) > 0 And mAssign(j) > 0 And mAssign(i) <> mAssign(j) Then
+                        p0 = mAssign(i): q = mAssign(j)
+                        before = PersonCost(p0, 0, 0) + PersonCost(q, 0, 0)
+
+                        mAssign(i) = q: mAssign(j) = p0
+                        If IsTimeEligible(q, i) And IsTimeEligible(p0, j) Then
+                            after = PersonCost(p0, 0, 0) + PersonCost(q, 0, 0)
+                            If after < before - 0.000001 Then
+                                improved = True
+                            Else
+                                mAssign(i) = p0: mAssign(j) = q
+                            End If
+                        Else
+                            mAssign(i) = p0: mAssign(j) = q
+                        End If
+                    End If
+                End If
+            Next j
+        Next i
+
+        If Not improved Then Exit For
+    Next pass
+End Sub
+
+'Total cost of the whole assignment (lower = better). Shown on the dashboard.
+Private Function TotalObjective() As Double
+    Const UNASSIGNED_PENALTY As Double = 1000000#
+    Dim p As Long, i As Long
+
+    For p = 1 To mNP
+        TotalObjective = TotalObjective + PersonCost(p, 0, 0)
+    Next p
+
+    'An unassigned AUTO report is always worse than any normal balancing improvement.
+    'This makes ITERATE prefer solutions that assign more reports while preserving hard deadlines.
+    For i = 1 To mNR
+        If mType(i) = "AUTO" And mAssign(i) = 0 Then
+            TotalObjective = TotalObjective + UNASSIGNED_PENALTY
+        End If
+    Next i
+End Function
+
+'Order in which the automatic reports are handed out in one "iterate again" round
+Private Sub BuildOrder(ByVal strat As Long, order() As Long)
+    Dim i As Long, j As Long, k As Long, t As Long
+    ReDim order(1 To mNR)
+    Select Case strat
+        Case 1                                          'deadline ascending (same as GENERATE)
+            For i = 1 To mNR
+                order(i) = i
+            Next i
+        Case 2                                          'biggest load first
+            For i = 1 To mNR
+                order(i) = i
+            Next i
+            For i = 2 To mNR
+                t = order(i): j = i - 1
+                Do While j >= 1
+                    If mR(order(j)).LoadVal < mR(t).LoadVal Then
+                        order(j + 1) = order(j)
+                        j = j - 1
+                    Else
+                        Exit Do
+                    End If
+                Loop
+                order(j + 1) = t
+            Next i
+        Case 3                                          'deadline descending
+            For i = 1 To mNR
+                order(i) = mNR + 1 - i
+            Next i
+        Case Else                                       'odd positions first, then even
+            k = 0
+            For i = 1 To mNR Step 2
+                k = k + 1: order(k) = i
+            Next i
+            For i = 2 To mNR Step 2
+                k = k + 1: order(k) = i
+            Next i
+    End Select
+End Sub
+
+'ITERATE AGAIN : tries 4 different hand-out orders + a longer rebalance and keeps the
+'cheapest result (including the current one). MANUAL and FIXED reports stay as they are.
+Public Sub ReoptimizeAssignments()
+    Dim bad As String, strat As Long, i As Long, k As Long
+    Dim startCost As Double, bestCost As Double, c As Double, sc As Double
+    Dim saveA() As Long, bestA() As Long, order() As Long
+    If Not SheetExists(SH_SET) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    On Error GoTo EH
+    BeginWork
+    LoadSettings
+    If Not LoadStateFromAssignment() Then
+        EndWork
+        MsgBox "Nothing to optimise. Press GENERATE REPORTING LIST first.", vbInformation
+        Exit Sub
+    End If
+    SyncManualFromFinalList bad
+    If mNP < 2 Or mNR < 1 Then
+        EndWork
+        MsgBox "At least 2 positions and 1 report are needed to iterate.", vbInformation
+        Exit Sub
+    End If
+    ReDim saveA(0 To mNR)
+    ReDim bestA(0 To mNR)
+    For i = 0 To mNR
+        saveA(i) = mAssign(i): bestA(i) = mAssign(i)
+    Next i
+    startCost = TotalObjective()
+    bestCost = startCost
+    Application.StatusBar = "Iterating ..."
+    For strat = 1 To 4
+        For i = 1 To mNR                                'keep MANUAL / FIXED, free the AUTO ones
+            If mType(i) = "AUTO" Then mAssign(i) = 0 Else mAssign(i) = saveA(i)
+        Next i
+        BuildOrder strat, order
+        For k = 1 To mNR
+            i = order(k)
+            If mType(i) = "AUTO" Then
+                mAssign(i) = PickBestPerson(i, sc)
+                'If no new PIC is feasible, retain the previous PIC only if its
+                'queue still satisfies all hard deadlines.
+                If mAssign(i) = 0 Then
+                    If saveA(i) > 0 Then
+                        If IsTimeEligible(saveA(i), i) Then mAssign(i) = saveA(i)
+                    End If
+                End If
+            End If
+        Next k
+        RebalancePasses cfg.ReoptPasses
+        c = TotalObjective()
+        If c < bestCost - 0.000001 Then
+            bestCost = c
+            For i = 0 To mNR
+                bestA(i) = mAssign(i)
+            Next i
+        End If
+    Next strat
+    Application.StatusBar = False
+    For i = 0 To mNR
+        mAssign(i) = bestA(i)
+    Next i
+    CalculateWorkload
+    CheckDeadlines
+    GenerateWarnings
+    WriteAssignmentSheet
+    GenerateFinalList
+    UpdateDashboard
+    mRecalcOK = True
+    SetStatus "Iterated " & Format(Now, "dd-mmm-yyyy hh:nn") & " | cost " & Format(startCost, "#,##0") & " -> " & _
+              Format(bestCost, "#,##0") & " | " & CountSev("CRITICAL") & " critical, " & CountSev("WARNING") & " warnings"
+    EndWork
+    If bestCost < startCost - 0.000001 Then
+        MsgBox "Better result found." & vbCrLf & "Cost: " & Format(startCost, "#,##0") & "  ->  " & Format(bestCost, "#,##0") & _
+               vbCrLf & "Critical: " & CountSev("CRITICAL") & "   Warnings: " & CountSev("WARNING"), vbInformation, "Iterate again"
+    Else
+        MsgBox "No better result was found - the current assignment is kept." & vbCrLf & _
+               "Cost: " & Format(startCost, "#,##0") & vbCrLf & _
+               "Try changing the settings (see 00_TUTORIAL) or override manually.", vbInformation, "Iterate again"
+    End If
+    Exit Sub
+EH:
+    Application.StatusBar = False
+    EndWork
+    MsgBox "Unexpected error " & Err.Number & ": " & Err.Description, vbCritical
+End Sub
+
+'Projected completion of each report: person works from Start_Time, reports in
+'deadline order, MINUTES_PER_LOAD minutes per 1.0 load. Zero-load reports are skipped.
+Private Sub CheckDeadlines()
+    Dim p As Long, i As Long, cum As Double
+    For i = 0 To mNR
+        mDone(i) = 0: mLateMin(i) = 0
+    Next i
+    For p = 1 To mNP
+        cum = mP(p).StartMin
+        mLastDone(p) = 0
+        For i = 1 To mNR
+            If mAssign(i) = p And mR(i).LoadVal > 0 Then
+                cum = cum + mR(i).LoadVal * cfg.MinPerLoad
+                mDone(i) = CLng(cum)
+                mLastDone(p) = CLng(cum)
+                If cfg.MinPerLoad > 0 Then
+                    If cum > mR(i).DeadlineMin Then
+                        mLateMin(i) = CLng(cum - mR(i).DeadlineMin)
+                        If mLateMin(i) < 1 Then mLateMin(i) = 1
+                    End If
+                End If
+            End If
+        Next i
+    Next p
+End Sub
+
+Private Function LoadStateFromAssignment() As Boolean
+    Dim ws As Worksheet, lastR As Long, lastP As Long, lastW As Long
+    Dim a As Variant, pr As Variant, wv As Variant, i As Long, ok As Boolean, mins As Long, h As Variant
+    Set ws = GetWS(SH_ASSIGN)
+    lastR = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    lastP = ws.Cells(ws.Rows.Count, 15).End(xlUp).Row
+    If lastR <= HDR_ASSIGN Or lastP <= HDR_ASSIGN Then Exit Function
+
+    mIsNight = (UCase$(Txt(ws.Range("D2").Value)) = "NIGHT")
+    If IsDate(ws.Range("B2").Value) Then mSelDate = CDate(ws.Range("B2").Value) Else mSelDate = Date
+
+    'positions on duty (columns O:X)
+    pr = ws.Range(ws.Cells(HDR_ASSIGN + 1, 15), ws.Cells(lastP, 24)).Value
+    mNP = UBound(pr, 1)
+    ReDim mP(0 To mNP)
+    For i = 1 To mNP
+        mP(i).PID = Txt(pr(i, 1))
+        mP(i).PName = Txt(pr(i, 2))
+        mP(i).Person = mP(i).PName
+        mP(i).role = NormRole(Txt(pr(i, 3)))
+        If Not IsEmpty(pr(i, 4)) Then
+            If IsNumeric(pr(i, 4)) Then mP(i).MaxLoad = CDbl(pr(i, 4))
+        End If
+        mins = ToMinutes(pr(i, 5), ok)
+        If ok Then
+            mP(i).StartMin = ShiftRel(mins, mIsNight)
+        ElseIf mIsNight Then
+            mP(i).StartMin = cfg.NightStart
+        Else
+            mP(i).StartMin = cfg.DayStart
+        End If
+        mP(i).Group = Txt(pr(i, 6))
+        mP(i).PosName = Txt(pr(i, 8))
+        mP(i).EndMin = EffectiveEnd(pr(i, 9), mIsNight)
+        If Not IsEmpty(pr(i, 10)) Then
+            If IsNumeric(pr(i, 10)) Then mP(i).LoadBias = CDbl(pr(i, 10))
+        End If
+    Next i
+
+    a = ws.Range(ws.Cells(HDR_ASSIGN + 1, 1), ws.Cells(lastR, 14)).Value
+    h = ws.Range(ws.Cells(HDR_ASSIGN + 1, 31), ws.Cells(lastR, 32)).Value
+    mNR = UBound(a, 1)
+    ReDim mR(0 To mNR)
+    For i = 1 To mNR
+        With mR(i)
+            .id = Txt(a(i, 1)): .site = Txt(a(i, 2)): .radar = Txt(a(i, 3)): .RptName = Txt(a(i, 4))
+            mins = ToMinutes(a(i, 5), ok)
+            If ok Then .DeadlineMin = ShiftRel(mins, mIsNight) Else .DeadlineMin = ShiftRel(1439, mIsNight)
+            .LoadVal = 1
+            If Not IsEmpty(a(i, 6)) Then
+                If IsNumeric(a(i, 6)) Then .LoadVal = CDbl(a(i, 6))
+            End If
+            .PrefTxt = Txt(a(i, 7))
+            .PrefRole = NormPref(.PrefTxt)
+            .AsgName = Txt(a(i, 8))
+            Select Case UCase$(Txt(a(i, 10)))
+                Case "MANUAL": .AsgType = "MANUAL"
+                Case "FIXED": .AsgType = "FIXED"
+                Case Else: .AsgType = "AUTO"
+            End Select
+            .Note = Txt(a(i, 12))
+            .addNote = Txt(a(i, 13))
+            If Len(Txt(h(i, 1))) > 0 Then
+                If IsNumeric(h(i, 1)) Then .HardScore = CDbl(h(i, 1))
+            End If
+            .IsHard = (Txt(h(i, 2)) = "1")
+            .PrefWeight = 1
+            If Not IsEmpty(a(i, 14)) Then
+                If IsNumeric(a(i, 14)) Then .PrefWeight = CDbl(a(i, 14))
+            End If
+        End With
+    Next i
+    SortReports                                  'AsgName / AsgType travel with each report
+    AllocateState
+    For i = 1 To mNR
+        mAssign(i) = PersonByName(mR(i).AsgName)
+        mType(i) = mR(i).AsgType
+    Next i
+
+    InitWarnings
+    lastW = ws.Cells(ws.Rows.Count, 26).End(xlUp).Row
+    If lastW > HDR_ASSIGN Then
+        wv = ws.Range(ws.Cells(HDR_ASSIGN + 1, 26), ws.Cells(lastW, 28)).Value
+        For i = 1 To UBound(wv, 1)
+            If Len(Txt(wv(i, 1))) > 0 Then AddWarn Txt(wv(i, 1)), Txt(wv(i, 2)), Txt(wv(i, 3))
+        Next i
+    End If
+    mStaticCount = mNW
+    LoadStateFromAssignment = True
+End Function
+
+Private Sub WriteAssignmentSheet()
+    Dim ws As Worksheet, out() As Variant, pOut() As Variant, wOut() As Variant, hOut() As Variant
+    Dim i As Long, p As Long, e As Long
+    Set ws = GetWS(SH_ASSIGN)
+    ClearBelow ws, HDR_ASSIGN, 32
+    ws.Range("A1").Value = "ASSIGNMENT (intermediate table) - " & ShiftTitle() & " " & Format(mSelDate, "dddd dd-mmm-yyyy")
+    ws.Range("A2:F2").ClearContents
+    ws.Range("A2").Value = "Generated for date:": ws.Range("B2").Value = mSelDate
+    ws.Range("C2").Value = "Shift (DAY/NIGHT):"
+    ws.Range("D2").Value = IIf(mIsNight, "NIGHT", "DAY")
+    ws.Range("E2").Value = "Last calculated:": ws.Range("F2").Value = Now
+    ws.Range("B2").NumberFormat = "dd-mmm-yyyy"
+    ws.Range("F2").NumberFormat = "dd-mmm-yyyy hh:mm"
+
+    If mNR > 0 Then
+        ReDim out(1 To mNR, 1 To 14)
+        For i = 1 To mNR
+            p = mAssign(i)
+            mScore(i) = ReportScore(i)
+            out(i, 1) = mR(i).id: out(i, 2) = mR(i).site: out(i, 3) = mR(i).radar: out(i, 4) = mR(i).RptName
+            out(i, 5) = (mR(i).DeadlineMin Mod 1440) / 1440#
+            out(i, 6) = mR(i).LoadVal
+            out(i, 7) = mR(i).PrefTxt
+            If p > 0 Then
+                out(i, 8) = mP(p).PName: out(i, 9) = mP(p).PID
+            Else
+                out(i, 8) = "": out(i, 9) = ""
+            End If
+            out(i, 10) = mType(i)
+            out(i, 11) = Round(mScore(i), 2)
+            out(i, 12) = mR(i).Note
+            out(i, 13) = mR(i).addNote
+            out(i, 14) = mR(i).PrefWeight
+        Next i
+        With ws.Range(ws.Cells(HDR_ASSIGN + 1, 1), ws.Cells(HDR_ASSIGN + mNR, 14))
+            .Value = out
+            .Borders.LineStyle = xlContinuous
+            .Borders.Color = RGB(191, 191, 191)
+        End With
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 5), ws.Cells(HDR_ASSIGN + mNR, 5)).NumberFormat = "hh:mm"
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 6), ws.Cells(HDR_ASSIGN + mNR, 6)).NumberFormat = "0.0#"
+        ReDim hOut(1 To mNR, 1 To 2)
+        For i = 1 To mNR
+            hOut(i, 1) = mR(i).HardScore
+            hOut(i, 2) = IIf(mR(i).IsHard, 1, 0)
+        Next i
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 31), ws.Cells(HDR_ASSIGN + mNR, 32)).Value = hOut
+        For i = 1 To mNR
+            If mType(i) = "MANUAL" Then ws.Cells(HDR_ASSIGN + i, 10).Interior.Color = RGB(255, 217, 102)
+            If mType(i) = "FIXED" Then ws.Cells(HDR_ASSIGN + i, 10).Interior.Color = RGB(189, 215, 238)
+        Next i
+    End If
+
+    'snapshot of the positions on duty (used by RECALCULATE, EXPORT and the PIC dropdown)
+    If mNP > 0 Then
+        ReDim pOut(1 To mNP, 1 To 10)
+        For p = 1 To mNP
+            pOut(p, 1) = mP(p).PID: pOut(p, 2) = mP(p).PName: pOut(p, 3) = mP(p).role
+            pOut(p, 4) = mP(p).MaxLoad
+            pOut(p, 5) = (mP(p).StartMin Mod 1440) / 1440#
+            pOut(p, 6) = mP(p).Group
+            pOut(p, 7) = mLoad(p)
+            pOut(p, 8) = mP(p).PosName
+            If mP(p).EndMin > 0 Then pOut(p, 9) = (mP(p).EndMin Mod 1440) / 1440# Else pOut(p, 9) = ""
+            pOut(p, 10) = mP(p).LoadBias
+        Next p
+        With ws.Range(ws.Cells(HDR_ASSIGN + 1, 15), ws.Cells(HDR_ASSIGN + mNP, 24))
+            .Value = pOut
+            .Borders.LineStyle = xlContinuous
+            .Borders.Color = RGB(191, 191, 191)
+        End With
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 19), ws.Cells(HDR_ASSIGN + mNP, 19)).NumberFormat = "hh:mm"
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 23), ws.Cells(HDR_ASSIGN + mNP, 23)).NumberFormat = "hh:mm"
+    End If
+
+    'setup-time warnings are persisted so RECALCULATE can show them again
+    If mStaticCount > 0 Then
+        ReDim wOut(1 To mStaticCount, 1 To 3)
+        For e = 1 To mStaticCount
+            wOut(e, 1) = mWCat(e): wOut(e, 2) = mWSev(e): wOut(e, 3) = mWMsg(e)
+        Next e
+        ws.Range(ws.Cells(HDR_ASSIGN + 1, 26), ws.Cells(HDR_ASSIGN + mStaticCount, 28)).Value = wOut
+    End If
+End Sub
+
+Private Sub WritePoolSheet()
+    Dim ws As Worksheet, out() As Variant, i As Long
+    Set ws = GetWS(SH_POOL)
+    ClearBelow ws, HDR_POOL, 11
+    ws.Range("A1").Value = "REPORT POOL - " & UCase$(ShiftTitle()) & " " & Format(mSelDate, "dddd dd-mmm-yyyy")
+    ws.Range("A2").Value = mNR & " reports | total load " & FmtN(TotalLoad())
+    If mNR = 0 Then Exit Sub
+    ReDim out(1 To mNR, 1 To 11)
+    For i = 1 To mNR
+        out(i, 1) = mR(i).id: out(i, 2) = mR(i).site: out(i, 3) = mR(i).radar: out(i, 4) = mR(i).RptName
+        out(i, 5) = (mR(i).DeadlineMin Mod 1440) / 1440#
+        out(i, 6) = mR(i).LoadVal
+        out(i, 7) = mR(i).PrefTxt: out(i, 8) = mR(i).freq
+        out(i, 9) = mR(i).Note: out(i, 10) = mR(i).addNote: out(i, 11) = mR(i).fixedTo
+    Next i
+    With ws.Range(ws.Cells(HDR_POOL + 1, 1), ws.Cells(HDR_POOL + mNR, 11))
+        .Value = out
+        .Borders.LineStyle = xlContinuous
+        .Borders.Color = RGB(191, 191, 191)
+    End With
+    ws.Range(ws.Cells(HDR_POOL + 1, 5), ws.Cells(HDR_POOL + mNR, 5)).NumberFormat = "hh:mm"
+    ws.Range(ws.Cells(HDR_POOL + 1, 6), ws.Cells(HDR_POOL + mNR, 6)).NumberFormat = "0.0#"
+End Sub
+
+'Compares the PIC (person) in 06_FINAL_LIST with the stored assignment. Any difference =
+'manual override (Assignment_Type becomes MANUAL). Returns number of changes.
+Private Function SyncManualFromFinalList(ByRef badMsg As String) As Long
+    Dim ws As Worksheet, lastR As Long, a As Variant, i As Long, j As Long, q As Long, n As Long
+    Dim id As String, nm As String
+    Set ws = GetWS(SH_FINAL)
+    lastR = ws.Cells(ws.Rows.Count, 13).End(xlUp).Row
+    If lastR <= HDR_FINAL Then Exit Function
+    a = ws.Range(ws.Cells(HDR_FINAL + 1, 1), ws.Cells(lastR, FINAL_COLS)).Value
+    For i = 1 To UBound(a, 1)
+        id = Txt(a(i, 13))
+        nm = Txt(a(i, 4))
+        j = ReportIndexById(id)
+        If j > 0 Then
+            If StrComp(nm, PersonNameOf(mAssign(j)), vbTextCompare) <> 0 Then
+                q = PersonByName(nm)
+                If q > 0 Then
+                    mAssign(j) = q
+                    mType(j) = "MANUAL"
+                    n = n + 1
+                Else
+                    badMsg = badMsg & vbCrLf & "  " & id & " -> '" & nm & "'"
+                End If
+            End If
+        End If
+    Next i
+    SyncManualFromFinalList = n
+End Function
+
+Private Sub GenerateFinalList()
+    Dim ws As Worksheet, out() As Variant, n As Long, p As Long, i As Long, r As Long
+    Dim stt As String, prevName As String
+    Set ws = GetWS(SH_FINAL)
+    ClearBelow ws, HDR_FINAL, FINAL_COLS
+    ws.Range("A1").Value = "REPORTING LIST (" & UCase$(ShiftTitle()) & ") - " & Format(mSelDate, "dddd, dd-mmm-yyyy")
+    ws.Range("A3").Value = "Reports: " & mNR & "   |   Total load: " & FmtN(TotalLoad()) & "   |   Positions: " & mNP & _
+                           "   |   Critical: " & CountSev("CRITICAL") & "   |   Warnings: " & CountSev("WARNING") & _
+                           "   |   Edit the PIC column (dropdown) to override."
+    If mNR = 0 Then Exit Sub
+
+    ReDim out(1 To mNR, 1 To FINAL_COLS)
+    For p = 1 To mNP                                  'sorted by person, then deadline
+        For i = 1 To mNR
+            If mAssign(i) = p Then
+                n = n + 1
+                FillFinalRow out, n, i, p
+            End If
+        Next i
+    Next p
+    For i = 1 To mNR                                  'unassigned (nobody available / fixed PIC not on duty)
+        If mAssign(i) = 0 Then
+            n = n + 1
+            FillFinalRow out, n, i, 0
+        End If
+    Next i
+
+    With ws.Range(ws.Cells(HDR_FINAL + 1, 1), ws.Cells(HDR_FINAL + mNR, FINAL_COLS))
+        .Value = out
+        .Borders.LineStyle = xlContinuous
+        .Borders.Color = RGB(191, 191, 191)
+    End With
+    ws.Range(ws.Cells(HDR_FINAL + 1, 2), ws.Cells(HDR_FINAL + mNR, 3)).NumberFormat = "hh:mm"
+    ws.Range(ws.Cells(HDR_FINAL + 1, 9), ws.Cells(HDR_FINAL + mNR, 9)).NumberFormat = "0.0#"
+
+    'editable PIC column + dropdown of the people on duty in this shift
+    With ws.Range(ws.Cells(HDR_FINAL + 1, 4), ws.Cells(HDR_FINAL + mNR, 4))
+        .Locked = False
+        .Interior.Color = RGB(255, 250, 225)
+        .Validation.Delete
+        If mNP > 0 Then
+            .Validation.Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="=TodayPersonNames"
+            .Validation.IgnoreBlank = False
+            .Validation.ErrorMessage = "Choose a PIC who is on duty in this shift."
+        End If
+    End With
+
+    prevName = "#none#"
+    For r = 1 To mNR
+        i = HDR_FINAL + r
+        If CStr(out(r, 4)) <> prevName Then
+            If r > 1 Then ws.Range(ws.Cells(i, 1), ws.Cells(i, FINAL_COLS)).Borders(xlEdgeTop).Weight = xlMedium
+            prevName = CStr(out(r, 4))
+        End If
+        If out(r, 14) = "MANUAL" Then
+            ws.Cells(i, 4).Interior.Color = RGB(255, 192, 0)
+            ws.Cells(i, 4).Font.Bold = True
+        ElseIf out(r, 14) = "FIXED" Then
+            ws.Cells(i, 4).Interior.Color = RGB(189, 215, 238)
+        End If
+        stt = CStr(out(r, 12))
+        If InStr(stt, "LATE") > 0 Or InStr(stt, "OVER") > 0 Or InStr(stt, "UNASSIGNED") > 0 Then
+            ws.Cells(i, 12).Interior.Color = RGB(255, 199, 206)
+            ws.Cells(i, 12).Font.Color = RGB(156, 0, 6)
+        ElseIf stt <> "OK" Then
+            ws.Cells(i, 12).Interior.Color = RGB(255, 235, 156)
+            ws.Cells(i, 12).Font.Color = RGB(156, 87, 0)
+        Else
+            ws.Cells(i, 12).Interior.Color = RGB(198, 239, 206)
+            ws.Cells(i, 12).Font.Color = RGB(0, 97, 0)
+        End If
+    Next r
+End Sub
+
+Private Sub FillFinalRow(out() As Variant, ByVal n As Long, ByVal i As Long, ByVal p As Long)
+    out(n, 1) = n
+    out(n, 2) = (mR(i).DeadlineMin Mod 1440) / 1440#
+    If cfg.MinPerLoad > 0 And p > 0 And mR(i).LoadVal > 0 Then out(n, 3) = (mDone(i) Mod 1440) / 1440# Else out(n, 3) = ""
+    If p > 0 Then
+        out(n, 4) = mP(p).PName: out(n, 5) = mP(p).PID
+    Else
+        out(n, 4) = "": out(n, 5) = ""
+    End If
+    out(n, 6) = mR(i).site: out(n, 7) = mR(i).radar: out(n, 8) = mR(i).RptName
+    out(n, 9) = mR(i).LoadVal
+    out(n, 10) = mR(i).Note
+    out(n, 11) = mR(i).addNote
+    out(n, 12) = RowStatus(i, p)
+    out(n, 13) = mR(i).id
+    out(n, 14) = mType(i)
+End Sub
+
+Private Sub MasterRow(ws As Worksheet, ByVal r As Long, ByVal id As String, ByVal site As String, ByVal radar As String, _
+        ByVal nm As String, ByVal freq As String, ByVal det As String, ByVal dl As String, ByVal ld As Double, _
+        ByVal pref As String, ByVal prio As Variant, ByVal assignTo As String, ByVal remark As String, _
+        ByVal addNote As String, ByVal active As String)
+    PutRow ws, r, Array(id, site, radar, nm, freq, det, HM(dl), ld, pref, prio, assignTo, remark, addNote, active)
+End Sub
+
+Private Sub BuildMasterSheet()
+    Dim ws As Worksheet, r As Long, lo As ListObject
+    Set ws = GetWS(SH_MASTER)
+    ws.Tab.Color = RGB(46, 117, 182)
+    PutRow ws, 1, Array("Report_ID", "Site", "Radar", "Report_Name", "Frequency", "Schedule_Detail", "Deadline", "Load", _
+        "Preferred_Role", "Role_Priority", "Assign_To", "Remark", "Additional_Note", "Active")
+    r = 2
+    'day shift (deadline after 06:00 up to 18:00)
+    MasterRow ws, r, "R001", "Site A", "Radar 1", "Daily Report", "Daily", "Every Day", "09:00", 1#, "OD", "", "", "", "Call site if no data", "Yes": r = r + 1
+    MasterRow ws, r, "R002", "Site A", "Radar 2", "Daily Report", "Daily", "Every Day", "10:00", 1#, "OD", "", "", "Rainfall", "", "Yes": r = r + 1
+    MasterRow ws, r, "R003", "Site B", "Radar 1", "Daily Report", "Daily", "Every Day", "10:30", 1.5, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R004", "Site C", "Radar 1", "Daily Report", "Daily", "Every Day", "11:00", 0.5, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R005", "Site D", "Radar 1", "Weekly Report", "Weekly", "Monday", "13:00", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R006", "Site E", "Radar 1", "Weekly Report", "Weekly", "Friday", "14:00", 1.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R007", "Site F", "Radar 1", "Daily Report", "Daily", "Every Day", "15:00", 1#, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R008", "Site G", "Radar 1", "Biweekly Report", "Biweekly", "Week A", "16:00", 1.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R009", "Site B", "Radar 2", "Daily Report", "Daily", "Every Day", "09:30", 1#, "OD", "", "", "Check calibration", "", "Yes": r = r + 1
+    MasterRow ws, r, "R010", "Site A", "Radar 3", "Daily Report", "Daily", "Every Day", "10:30", 1#, "OD", "", "", "New radar", "", "Yes": r = r + 1
+    MasterRow ws, r, "R011", "Site C", "Radar 2", "Daily Report", "Daily", "Every Day", "12:00", 0.5, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R012", "Site H", "Radar 1", "Daily Report", "Daily", "Every Day", "09:00", 1.5, "Shift", 3, "", "Priority site", "Strong Shift preference (priority 3)", "Yes": r = r + 1
+    MasterRow ws, r, "R013", "Site D", "Radar 2", "Weekly Report", "Weekly", "Monday, Thursday", "11:30", 1#, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R014", "Site E", "Radar 2", "Daily Report", "Daily", "Every Day", "13:30", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R015", "Site F", "Radar 2", "Biweekly Report", "Biweekly", "Week B", "17:00", 1.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R016", "Site G", "Radar 2", "Daily Report", "Daily", "Every Day", "14:30", 0.5, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R017", "Site H", "Radar 2", "Weekly Report", "Weekly", "Tuesday", "15:30", 1#, "Hybrid", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R018", "Site B", "Radar 3", "Daily Report", "Daily", "Every Day", "16:30", 1#, "OD", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R019", "Site I", "Radar 1", "Daily Report", "Daily", "Every Day", "12:30", 1#, "OD", "", "", "Decommissioned (test: inactive)", "", "No": r = r + 1
+    MasterRow ws, r, "R020", "Site C", "Radar 3", "Weekend Report", "Weekly", "Saturday, Sunday", "12:30", 1#, "Midday", "", "", "Weekend only", "", "Yes": r = r + 1
+    MasterRow ws, r, "R021", "Site P", "Radar 1", "Daily Report", "Daily", "Every Day", "06:30", 0.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R022", "Site Q", "Radar 1", "Daily Report", "Daily", "Every Day", "08:00", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R034", "Site R", "Radar 1", "Weekday Report", "Daily", "Monday - Friday", "13:15", 1#, "OD", "", "", "Mon-Fri only", "", "Yes": r = r + 1
+    MasterRow ws, r, "R035", "Site S", "Radar 1", "Weekend Report", "Daily", "Saturday - Sunday", "11:30", 0.5, "Hybrid", "", "", "Sat-Sun only", "", "Yes": r = r + 1
+    'fixed reports: always done by one PIC, load 0 (not counted in any total)
+    MasterRow ws, r, "R032", "Site A", "DQP", "DQP Report", "Daily", "Every Day", "10:00", 0#, "", "", "MON1", "Fixed PIC", "Load 0 - not counted", "Yes": r = r + 1
+    MasterRow ws, r, "R033", "GMS", "Scan", "Scan GMS Report", "Daily", "Every Day", "14:00", 0#, "", "", "SL1", "Fixed PIC", "Load 0 - not counted", "Yes": r = r + 1
+    'night shift (deadline after 18:00 up to 06:00; times after midnight belong to the NEXT calendar day)
+    MasterRow ws, r, "R023", "Site J", "Radar 1", "Daily Report", "Daily", "Every Day", "18:30", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R024", "Site J", "Radar 2", "Daily Report", "Daily", "Every Day", "20:00", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R025", "Site K", "Radar 1", "Daily Report", "Daily", "Every Day", "21:30", 1.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R026", "Site K", "Radar 2", "Daily Report", "Daily", "Every Day", "23:00", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R027", "Site L", "Radar 1", "Daily Report", "Daily", "Every Day", "02:00", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R028", "Site L", "Radar 2", "Weekly Report", "Weekly", "Monday", "01:00", 1.5, "Shift", "", "", "Monday 01:00", "Belongs to the Sunday night shift", "Yes": r = r + 1
+    MasterRow ws, r, "R029", "Site M", "Radar 1", "Daily Report", "Daily", "Every Day", "04:30", 1#, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R030", "Site M", "Radar 2", "Daily Report", "Daily", "Every Day", "05:30", 0.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    MasterRow ws, r, "R031", "Site N", "Radar 1", "Biweekly Report", "Biweekly", "Week A", "19:30", 1.5, "Shift", "", "", "", "", "Yes": r = r + 1
+    Set lo = MakeTable(ws, r - 2, 14, TBL_MASTER)
+    ws.Range("G2:G" & (r - 1)).NumberFormat = "hh:mm"
+    ws.Range("H2:H" & (r - 1)).NumberFormat = "0.0#"
+    ListValidation lo.ListColumns("Frequency").DataBodyRange, "List_Frequency"
+    ListValidation lo.ListColumns("Active").DataBodyRange, "List_YesNo"
+    With lo.ListColumns("Preferred_Role").DataBodyRange.Validation       'type OR an exact Code (e.g. SR1)
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertInformation, Formula1:="=List_Preferred_Role"
+        .ShowError = False
+        .InCellDropdown = True
+    End With
+    With lo.ListColumns("Load").DataBodyRange.Validation
+        .Delete
+        .Add Type:=xlValidateDecimal, AlertStyle:=xlValidAlertStop, Operator:=xlGreaterEqual, Formula1:="0"
+        .ErrorMessage = "Load must be a number, 0 or more (e.g. 0.5, 1.0, 1.5)."
+    End With
+    ws.Range("P1").Value = "HOW TO EDIT (full guide: 00_TUTORIAL)"
+    ws.Range("P1").Font.Bold = True
+    ws.Range("P2").Value = "* One row = one report. Add a row directly under the table (it extends automatically)."
+    ws.Range("P3").Value = "* Remove a radar: set Active = No (or delete the row)."
+    ws.Range("P4").Value = "* Schedule_Detail: Every Day | Monday | Monday, Thursday | Monday - Friday | Week A | Week B Friday."
+    ws.Range("P5").Value = "* Deadline decides the shift: after 06:00 up to 18:00 = Dayshift, after 18:00 up to 06:00 = Nightshift."
+    ws.Range("P6").Value = "* Preferred_Role = OD / Shift / Hybrid / Midday, or one exact position Code (SR1, OD3, ST31)."
+    ws.Range("P7").Value = "* Role_Priority: multiplies ROLE_PENALTY for this report (blank = 1, 3 = strong, 0 = ignore the role)."
+    ws.Range("P8").Value = "* Assign_To: a position Code (e.g. MON1). The report is ALWAYS done by that PIC and counts as Load 0."
+    ws.Range("P9").Value = "* Remark and Additional_Note are printed on the exported list."
+    ws.Columns("A:N").ColumnWidth = 15
+    ws.Columns("D").ColumnWidth = 18: ws.Columns("F").ColumnWidth = 18
+    ws.Columns("L").ColumnWidth = 26: ws.Columns("M").ColumnWidth = 32
+    ws.Columns("O").ColumnWidth = 3
+End Sub
+
+Private Sub BuildPersonnelSheet()
+    Dim ws As Worksheet, r As Long, lo As ListObject, i As Long
+    Set ws = GetWS(SH_PERSON)
+    ws.Tab.Color = RGB(46, 117, 182)
+    PutRow ws, 1, Array("Code", "Position_Name", "Group", "Type", "Max_Load", "Active", "Start_Time", "Max_End_Time", "Load_Bias")
+    r = 2
+    For i = 1 To 3
+        PutRow ws, r, Array("SR" & i, "Shift Reporting " & i, "Shift Reporting", "SHIFT", "", "Yes", "", "", 0): r = r + 1
+    Next i
+    For i = 1 To 8
+        PutRow ws, r, Array("OD" & i, "OD ENG " & i, "Office Day", "OD", "", "Yes", HM("07:00"), HM("15:00"), 0): r = r + 1
+    Next i
+    PutRow ws, r, Array("OD9", "OD ENG 9", "Office Day", "OD", "", "No", HM("07:00"), HM("15:00"), 0): r = r + 1
+    PutRow ws, r, Array("ODMid", "OD ENG (Mid Day)", "Office Day", "MIDDAY", "", "Yes", HM("11:00"), HM("15:00"), 0): r = r + 1
+    PutRow ws, r, Array("ST31", "Station 31 (Hybrid)", "Station Support", "HYBRID", "", "Yes", HM("09:00"), HM("13:00"), 0): r = r + 1
+    PutRow ws, r, Array("MON1", "PIC Monitoring", "Monitoring", "SPECIAL", "", "Yes", "", "", 0): r = r + 1
+    PutRow ws, r, Array("SL1", "Shift Leader", "Shift Leader", "SPECIAL", "", "Yes", "", "", 0): r = r + 1
+    Set lo = MakeTable(ws, r - 2, 9, TBL_PERSON)
+    lo.ListColumns("Max_Load").DataBodyRange.Formula = "=GetRoleMax([@Type],Load_Scale)"
+    ws.Range("G2:H" & (r - 1)).NumberFormat = "hh:mm"
+    ListValidation lo.ListColumns("Type").DataBodyRange, "List_Role"
+    ListValidation lo.ListColumns("Active").DataBodyRange, "List_YesNo"
+    ws.Range("K1").Value = "NOTES (full guide: 00_TUTORIAL)"
+    ws.Range("K1").Font.Bold = True
+    ws.Range("K2").Value = "* One row = one POSITION (SR1, OD1, ST31, MON1 ...). Add a role/group by adding a row, then press REFRESH ROSTER."
+    ws.Range("K3").Value = "* Type decides default capacity and the role preference: SHIFT, OD, HYBRID, MIDDAY. SPECIAL = never gets automatic reports (only Assign_To)."
+    ws.Range("K4").Value = "* Group is free text: it only groups the positions on the exported list."
+    ws.Range("K5").Value = "* Max_Load is a formula (default per Type, 08_SETTINGS). Type a number to override one position."
+    ws.Range("K6").Value = "* Start_Time: blank = start of the shift. Max_End_Time: latest finish (blank = no limit); beyond it the cost rises per hour."
+    ws.Range("K7").Value = "* Load_Bias: extra points per 1.0 load for this position. Positive = avoid, negative = prefer (0 = neutral)."
+    ws.Range("K8").Value = "* Who is on duty is NOT set here: type the person's name in the ROSTER on 03_DAILY_INPUT."
+    ws.Columns("A:I").ColumnWidth = 16
+    ws.Columns("B").ColumnWidth = 24: ws.Columns("C").ColumnWidth = 18
+    ws.Columns("J").ColumnWidth = 3
+End Sub
+
+Private Function RosterName(ByVal code As String, ByVal night As Boolean) As String
+    If night Then
+        Select Case code
+            Case "SR1": RosterName = "Maya"
+            Case "SR2": RosterName = "Nanda"
+            Case "SR3": RosterName = "Omar"
+            Case "MON1": RosterName = "Putri"
+            Case "SL1": RosterName = "Qori"
+        End Select
+    Else
+        Select Case code
+            Case "SR1": RosterName = "Andi"
+            Case "SR2": RosterName = "Budi"
+            Case "SR3": RosterName = "Candra"
+            Case "OD1": RosterName = "Deni"
+            Case "OD2": RosterName = "Eko"
+            Case "OD3": RosterName = "Fajar"
+            Case "OD4": RosterName = "Gani"
+            Case "OD5": RosterName = "Hadi"
+            Case "OD9": RosterName = "Oki"
+            Case "ODMid": RosterName = "Indra"
+            Case "ST31": RosterName = "Joko"
+            Case "MON1": RosterName = "Kiki"
+            Case "SL1": RosterName = "Lina"
+        End Select
+    End If
+End Function
+
+Private Sub BuildInputSheet()
+    Dim ws As Worksheet, lo As ListObject, t As Double, l As Double, i As Long, n As Long, code As String
+    Set ws = GetWS(SH_INPUT)
+    ws.Tab.Color = RGB(0, 150, 80)
+    ws.Cells.Font.Name = "Calibri"
+    ws.Columns("A").ColumnWidth = 3
+    ws.Columns("B").ColumnWidth = 24
+    ws.Columns("C").ColumnWidth = 20
+    ws.Columns("D").ColumnWidth = 4
+    ws.Columns("E").ColumnWidth = 4
+    ws.Columns("F").ColumnWidth = 10
+    ws.Columns("G").ColumnWidth = 28
+    ws.Columns("H").ColumnWidth = 10
+    ws.Columns("I").ColumnWidth = 16
+    ws.Columns("J").ColumnWidth = 16
+    ws.Range("B2").Value = "DAILY REPORTING LIST - INPUT"
+    ws.Range("B2").Font.Size = 20: ws.Range("B2").Font.Bold = True: ws.Range("B2").Font.Color = RGB(31, 78, 121)
+    ws.Range("B4").Value = "Date"
+    ws.Range("B5").Value = "(blank = automatic)"
+    ws.Range("B7").Value = "Shift"
+    ws.Range("C7").Value = "Auto"
+    ws.Range("B9").Value = "Detected now"
+    ws.Range("B10").Value = "Biweekly week"
+    ws.Range("B12").Value = "Status"
+    ThisWorkbook.names.Add Name:="In_Date", RefersTo:="='" & SH_INPUT & "'!$C$4"
+    ThisWorkbook.names.Add Name:="In_Shift", RefersTo:="='" & SH_INPUT & "'!$C$7"
+    ThisWorkbook.names.Add Name:="In_Status", RefersTo:="='" & SH_INPUT & "'!$B$13"
+    With ws.Range("B4,B7,B9,B10,B12")
+        .Font.Bold = True: .Font.Size = 13
+    End With
+    ws.Range("B5").Font.Italic = True: ws.Range("B5").Font.Size = 9
+    ws.Range("C4").NumberFormat = "dd-mmm-yyyy"
+    With ws.Range("C4,C7")
+        .Font.Size = 14: .Font.Bold = True
+        .Interior.Color = RGB(255, 242, 204)
+        .HorizontalAlignment = xlCenter
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlMedium
+        .Locked = False
+    End With
+    With ws.Range("C4").Validation
+        .Delete
+        .Add Type:=xlValidateDate, AlertStyle:=xlValidAlertStop, Operator:=xlGreater, Formula1:="1"
+        .IgnoreBlank = True
+        .ErrorMessage = "Enter a valid date, or leave blank for automatic."
+    End With
+    ListValidation ws.Range("C7"), "List_ShiftSel"
+    ws.Range("C9").Formula = "=IF(AND(MOD(NOW(),1)>=INDEX(tblSettings[Value],MATCH(""DAY_START_TIME"",tblSettings[Key],0))," & _
+        "MOD(NOW(),1)<INDEX(tblSettings[Value],MATCH(""NIGHT_START_TIME"",tblSettings[Key],0))),""DAYSHIFT"",""NIGHTSHIFT"")"
+    ws.Range("C10").Formula = "=IF(MOD(INT((IF(In_Date="""",TODAY(),In_Date)-INDEX(tblSettings[Value],MATCH(""BIWEEKLY_REFERENCE_DATE"",tblSettings[Key],0)))/7),2)=0,""Week A"",""Week B"")"
+    ws.Range("C9:C10").HorizontalAlignment = xlCenter
+    ws.Range("C9:C10").Font.Bold = True
+    With ws.Range("B13:D14")
+        .Merge
+        .WrapText = True
+        .VerticalAlignment = xlTop
+        .Font.Italic = True
+    End With
+
+    'ROSTER: type the NAME of the person who works the position in each shift (blank = nobody)
+    ws.Range("F2").Value = "ROSTER - type the person's NAME per shift (blank = off)"
+    ws.Range("F2").Font.Bold = True: ws.Range("F2").Font.Size = 12
+    ws.Range("F3:J3").Value = Array("Code", "Position", "Type", "Day", "Night")
+    n = GetWS(SH_PERSON).ListObjects(TBL_PERSON).ListRows.Count
+    For i = 1 To n
+        code = CStr(GetWS(SH_PERSON).ListObjects(TBL_PERSON).DataBodyRange.Cells(i, 1).Value)
+        ws.Cells(3 + i, 6).Value = code
+        ws.Cells(3 + i, 9).Value = RosterName(code, False)
+        ws.Cells(3 + i, 10).Value = RosterName(code, True)
+    Next i
+    Set lo = ws.ListObjects.Add(xlSrcRange, ws.Range(ws.Cells(3, 6), ws.Cells(3 + n, 10)), , xlYes)
+    lo.Name = TBL_ROSTER
+    lo.TableStyle = "TableStyleMedium4"
+    lo.ListColumns("Position").DataBodyRange.Formula = "=IFERROR(INDEX(tblPersonnel[Position_Name],MATCH([@Code],tblPersonnel[Code],0)),"""")"
+    lo.ListColumns("Type").DataBodyRange.Formula = "=IFERROR(INDEX(tblPersonnel[Type],MATCH([@Code],tblPersonnel[Code],0)),"""")"
+    With ws.Range(lo.ListColumns("Day").DataBodyRange, lo.ListColumns("Night").DataBodyRange)
+        .Locked = False
+        .Interior.Color = RGB(255, 242, 204)
+        .HorizontalAlignment = xlCenter
+    End With
+
+    l = ws.Range("B16").Left: t = ws.Range("B16").Top
+    AddButton ws, "btnGenerate", "GENERATE REPORTING LIST", l, t, 240, 60, "GenerateReportingList", RGB(0, 128, 0), 14
+    t = t + 70
+    AddButton ws, "btnRecalc", "RECALCULATE", l, t, 115, 36, "RecalculateAfterManualOverride", RGB(31, 78, 121), 10
+    AddButton ws, "btnIter", "ITERATE AGAIN", l + 125, t, 115, 36, "ReoptimizeAssignments", RGB(0, 128, 128), 10
+    t = t + 44
+    AddButton ws, "btnReset", "RESET AUTO ASSIGNMENT", l, t, 240, 36, "ResetAutoAssignment", RGB(192, 80, 0), 10
+    t = t + 44
+    AddButton ws, "btnExport", "EXPORT TO EXCEL", l, t, 240, 36, "ExportToExcel", RGB(112, 48, 160), 11
+    t = t + 44
+    AddButton ws, "btnClear", "CLEAR TODAY", l, t, 115, 36, "ClearToday", RGB(128, 128, 128), 10
+    AddButton ws, "btnRoster", "REFRESH ROSTER", l + 125, t, 115, 36, "RefreshRoster", RGB(128, 128, 128), 10
+    t = t + 44
+    AddButton ws, "btnFinal", "GO TO FINAL LIST", l, t, 115, 36, "GoToFinalList", RGB(31, 78, 121), 10
+    AddButton ws, "btnDash", "GO TO DASHBOARD", l + 125, t, 115, 36, "GoToDashboard", RGB(31, 78, 121), 10
+    t = t + 44
+    AddButton ws, "btnTut", "OPEN TUTORIAL", l, t, 240, 30, "GoToTutorial", RGB(128, 128, 128), 10
+    t = t + 38
+    AddButton ws, "btnHist", "OPEN HISTORY", l, t, 115, 36, "GoToHistory", RGB(112, 48, 160), 10
+    AddButton ws, "btnMatrix", "OPEN LOAD MATRIX", l + 125, t, 115, 36, "GoToMatrix", RGB(112, 48, 160), 10
+    ws.Range("B" & (ws.Range("B16").Row + 29)).Value = "DAILY USER: type today's names in the ROSTER (Day / Night), then press GENERATE."
+    ws.Range("B" & (ws.Range("B16").Row + 30)).Value = "Date blank + Shift Auto = current shift (06:00-18:00 day, 18:00-06:00 night)."
+    ws.Range("B" & (ws.Range("B16").Row + 31)).Value = "Not happy? ITERATE AGAIN, or change a PIC in 06_FINAL_LIST. Full guide: 00_TUTORIAL."
+    ws.Range("B" & (ws.Range("B16").Row + 29) & ":B" & (ws.Range("B16").Row + 31)).Font.Italic = True
+    ws.Activate
+    ActiveWindow.DisplayGridlines = False
+End Sub
+
+Public Sub GoToTutorial()
+    If Not SheetExists(SH_TUT) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_TUT).Activate
+End Sub
+
+Private Sub TS(ws As Worksheet, ByVal title As String)
+    mTR = mTR + 1
+    With ws.Range(ws.Cells(mTR, 1), ws.Cells(mTR, 4))
+        .Merge
+        .Value = title
+        .Font.Bold = True: .Font.Size = 13: .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(31, 78, 121)
+    End With
+    mTR = mTR + 1
+End Sub
+
+Private Sub TT(ws As Worksheet, ByVal a As String, ByVal b As String, ByVal c As String, ByVal d As String)
+    ws.Cells(mTR, 1).Value = a
+    ws.Cells(mTR, 2).Value = b
+    ws.Cells(mTR, 3).Value = c
+    ws.Cells(mTR, 4).Value = d
+    ws.Cells(mTR, 1).Font.Bold = True
+    mTR = mTR + 1
+End Sub
+
+Private Sub BuildTutorialSheet()
+    Dim ws As Worksheet
+    Set ws = GetWS(SH_TUT)
+    ws.Tab.Color = RGB(255, 192, 0)
+    ws.Cells.Font.Name = "Calibri"
+    ws.Columns("A").ColumnWidth = 30
+    ws.Columns("B").ColumnWidth = 38
+    ws.Columns("C").ColumnWidth = 62
+    ws.Columns("D").ColumnWidth = 78
+    ws.Range("A1").Value = "TUTORIAL - cara memakai, mengatur, me-refresh dan menghitung ulang"
+    ws.Range("A1").Font.Size = 18: ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Color = RGB(31, 78, 121)
+    ws.Range("A2").Value = "Kolom: Topik | Item | Fungsi | Cara mengatur / pengaruhnya. Nama sheet, kolom dan Key setting jangan diganti."
+    ws.Range("A2").Font.Italic = True
+    mTR = 3
+
+    TS ws, "1. ALUR KERJA HARIAN"
+    TT ws, "Langkah 1", "Buka 03_DAILY_INPUT", "Kosongkan Date dan biarkan Shift = Auto.", "Shift dideteksi dari jam komputer (06:00-18:00 siang, 18:00-06:00 malam). Isi Date / Shift manual hanya untuk merencanakan shift lain."
+    TT ws, "Langkah 2", "Isi ROSTER", "Ketik NAMA orang pada kolom Day / Night untuk tiap posisi (SR1, OD1, ...).", "Kosong = posisi tidak bertugas di shift itu. Satu kode posisi boleh punya nama di Day dan di Night (orang berbeda)."
+    TT ws, "Langkah 3", "Tekan GENERATE REPORTING LIST", "Sistem menyaring report shift ini, membagi, merapikan (rebalance), lalu membuat warning.", "Hasil di 06_FINAL_LIST, 07_DASHBOARD, 04_REPORT_POOL dan 05_ASSIGNMENT."
+    TT ws, "Langkah 4", "Periksa hasil", "Dashboard: hijau = OK, kuning = perhatian, merah = kritis (terlambat / over capacity).", "Baca daftar WARNINGS di bawah dashboard untuk tahu penyebabnya."
+    TT ws, "Langkah 5", "Kurang puas?", "Tekan ITERATE AGAIN, atau ganti PIC di kolom PIC (dropdown) pada 06_FINAL_LIST.", "Baris yang diganti menjadi MANUAL (oranye) dan tidak ditimpa oleh RECALCULATE / ITERATE AGAIN."
+    TT ws, "Langkah 6", "Tekan EXPORT TO EXCEL", "Membuat file Excel baru: tabel ringkasan per posisi + daftar report urut waktu, memakai NAMA PIC.", "Pilih lokasi simpan saat diminta. Kolom Remark dan Additional Note ikut tercetak."
+
+    TS ws, "2. TOMBOL - KAPAN DIPAKAI"
+    TT ws, "GENERATE REPORTING LIST", "Pembagian baru dari nol", "Memakai master report, personnel, roster dan setting terbaru.", "Pakai setelah mengubah salah satunya, atau saat pergantian shift. Override manual hilang (ada konfirmasi)."
+    TT ws, "RECALCULATE", "Hitung ulang tanpa membagi ulang", "Menghitung ulang workload, jam selesai, warning, dashboard dari pembagian yang ada.", "Pakai setelah mengganti PIC manual. Override tetap. Tidak membaca perubahan master / personnel / roster."
+    TT ws, "ITERATE AGAIN", "Cari hasil yang lebih baik", "Mencoba 4 urutan pembagian + rebalance lebih panjang (REOPT_PASSES), menyimpan hasil dengan cost terendah.", "Pakai bila hasil kurang memuaskan. Report MANUAL dan FIXED tidak diubah. Bila tidak ada yang lebih baik, hasil lama dipertahankan. Cost tampil di dashboard dan status."
+    TT ws, "RESET AUTO ASSIGNMENT", "Bersihkan override", "Menghapus semua override manual lalu membagi ulang otomatis dari nilai di 03_DAILY_INPUT.", "Pakai untuk mulai bersih."
+    TT ws, "CLEAR TODAY", "Kosongkan hasil", "Mengosongkan pool, assignment, final list dan dashboard.", "Roster, master, personnel dan setting tidak berubah."
+    TT ws, "REFRESH ROSTER", "Tambah posisi baru ke roster", "Menambah baris roster untuk Code baru di 02_PERSONNEL.", "Pakai setelah menambah role / posisi. Lalu ketik nama di roster."
+    TT ws, "EXPORT TO EXCEL", "File laporan baru", "Membuat workbook baru: judul shift, ringkasan, daftar report dengan Remark dan Additional Note.", "Otomatis menyinkronkan override manual terakhir sebelum mengekspor."
+    TT ws, "GO TO ...", "Pindah sheet", "Final list, dashboard, input, tutorial.", "(n/a)"
+
+    TS ws, "3. REFRESH / HITUNG ULANG - APA YANG HARUS DITEKAN"
+    TT ws, "Ubah 01_MASTER_REPORT", "Tekan GENERATE", "Report baru / dihapus / diubah load, deadline, hari.", "Hasil lama tidak berubah sendiri."
+    TT ws, "Ubah 02_PERSONNEL", "Tekan GENERATE", "Type, Max_Load, Start_Time, Max_End_Time, Load_Bias, Active.", "Posisi baru: REFRESH ROSTER dulu."
+    TT ws, "Ubah ROSTER (nama)", "Tekan GENERATE", "Siapa bertugas di Day / Night.", "Hanya posisi yang ada namanya ikut dibagi."
+    TT ws, "Ubah 08_SETTINGS", "Tekan GENERATE atau ITERATE AGAIN", "Semua parameter bobot dan batas.", "RECALCULATE hanya membaca ulang MINUTES_PER_LOAD, bobot, batas dan warning; pembagian tidak berubah."
+    TT ws, "Ganti PIC manual", "Tekan RECALCULATE", "Otomatis berjalan jika event 06_FINAL_LIST terpasang.", "Tombol RECALCULATE selalu bisa dipakai."
+    TT ws, "Pergantian shift 06:00 / 18:00", "Tekan GENERATE (Shift = Auto)", "Membuat daftar untuk shift yang sedang berjalan.", "Sebelum 06:00 dianggap shift malam yang dimulai kemarin."
+    TT ws, "Hasil kurang memuaskan", "Tekan ITERATE AGAIN", "Lalu ubah setting (bagian 7) atau override manual.", "Bandingkan cost di dashboard: makin kecil makin baik."
+
+    TS ws, "4. 01_MASTER_REPORT - kolom"
+    TT ws, "Report_ID", "Kode unik report", "Dipakai sebagai kunci.", "Tidak boleh kembar: baris kedua diabaikan dan muncul warning."
+    TT ws, "Site, Radar, Report_Name", "Nama site, radar, jenis report", "Tampil sebagai Site & Radar di list.", "Radar baru: tambah satu baris."
+    TT ws, "Frequency", "Daily / Weekly / Biweekly", "Menentukan kapan report masuk pool.", "(n/a)"
+    TT ws, "Schedule_Detail", "Hari report muncul", "Every Day | Monday | Monday, Thursday | Monday - Friday | Week A | Week B Friday.", "Rentang hari ('Monday - Friday', boleh 'Friday - Monday') membuat report hanya muncul pada hari itu. Biweekly: Week A / Week B dihitung dari BIWEEKLY_REFERENCE_DATE."
+    TT ws, "Deadline", "Jam kirim paling lambat (hh:mm)", "Menentukan shift pengerja.", "Setelah 06:00 sampai 18:00 = Dayshift; setelah 18:00 sampai 06:00 = Nightshift. Tepat 06:00 dikerjakan shift malam (shift sebelumnya), tepat 18:00 shift siang. Jam setelah tengah malam memakai hari kalender berikutnya."
+    TT ws, "Load", "Bobot kerja report", "Contoh 0.5 / 1.0 / 1.5. Menentukan kapasitas dan jam selesai.", "Load 0 = tidak menambah beban sama sekali."
+    TT ws, "Preferred_Role", "Role yang diutamakan", "OD, Shift, Hybrid, Midday, atau Code posisi tertentu (misal SR1).", "Hanya preferensi: bila role penuh / terlambat, report pindah dengan penalti ROLE_PENALTY. Kosong = tanpa preferensi."
+    TT ws, "Role_Priority", "Nilai prioritas preferensi", "Pengali penalti role untuk report ini.", "Kosong = 1. 3 = tiga kali lebih kuat. 0 = abaikan preferensi. Makin besar, makin jarang report berpindah role."
+    TT ws, "Assign_To", "PIC tetap (load 0)", "Isi Code posisi, misal MON1 atau SL1. Report selalu dikerjakan posisi itu dan dihitung Load 0.", "Tidak masuk total load, tidak dipindah rebalance / iterate. Bila posisinya tidak bertugas di shift itu: UNASSIGNED + warning kritis."
+    TT ws, "Remark", "Catatan singkat", "Tampil di kolom Remark (final list dan export).", "Kosong = export memakai Report_Name."
+    TT ws, "Additional_Note", "Catatan tambahan", "Tampil di kolom Additional Note pada export.", "(n/a)"
+    TT ws, "Active", "Yes / No", "No = report tidak dipakai.", "(n/a)"
+
+    TS ws, "5. 02_PERSONNEL - kolom"
+    TT ws, "Code", "Kode posisi (SR1, OD1, ST31, MON1)", "Unik. Kunci di roster dan di Assign_To.", "(n/a)"
+    TT ws, "Position_Name", "Nama posisi", "Tampil di tabel ringkasan export.", "(n/a)"
+    TT ws, "Group", "Kelompok", "Pengelompokan baris di tabel ringkasan export (misal Shift Reporting, Office Day, Monitoring).", "Teks bebas: grup baru cukup diketik."
+    TT ws, "Type", "SHIFT / OD / HYBRID / MIDDAY / SPECIAL", "Menentukan kapasitas default dan target Preferred_Role.", "SPECIAL tidak pernah menerima report otomatis, hanya report Assign_To (misal PIC Monitoring, Shift Leader)."
+    TT ws, "Max_Load", "Kapasitas maksimum", "Rumus default per Type (08_SETTINGS).", "Ketik angka untuk menimpa satu posisi. Lebih besar = menerima lebih banyak."
+    TT ws, "Active", "Yes / No", "No = posisi dilewati walau ada nama di roster (muncul info).", "(n/a)"
+    TT ws, "Start_Time", "Jam mulai kerja", "Kosong = awal shift.", "Dipakai menghitung Assigned Time dan terlambat. Mulai lebih awal = selesai lebih awal."
+    TT ws, "Max_End_Time", "Jam selesai maksimal", "Kosong = tanpa batas.", "Jika proyeksi selesai melewati jam ini, cost naik END_PENALTY per jam dan muncul warning kritis. Malam: jam setelah tengah malam dihitung pagi berikutnya."
+    TT ws, "Load_Bias", "Beban prioritas per role / posisi", "Poin tambahan per 1.0 load pada posisi ini.", "0 = netral. Positif = hindari (misal 30 untuk OD supaya Shift lebih banyak dipakai). Negatif = utamakan (misal -20)."
+    TT ws, "Menambah role / grup", "Tambah baris baru", "Isi Code unik, Position_Name, Group, Type.", "Tekan REFRESH ROSTER lalu ketik nama di roster."
+
+    TS ws, "6. 03_DAILY_INPUT"
+    TT ws, "Date", "Kosong = otomatis", "Tanggal shift yang sedang berjalan.", "Isi hanya untuk merencanakan tanggal lain."
+    TT ws, "Shift", "Auto / Day / Night", "Auto = dari jam komputer.", "Antara 00:00 dan 06:00 dianggap shift malam yang dimulai kemarin."
+    TT ws, "ROSTER Day / Night", "Nama orang per posisi", "Terisi nama = posisi bertugas di shift itu.", "Kosong, off, no, - = tidak bertugas. Nama kembar diberi tambahan kode posisi."
+    TT ws, "Status", "Ringkasan hasil terakhir", "Waktu, shift, jumlah report, warning, cost.", "(n/a)"
+
+    TS ws, "7. 08_SETTINGS - semua parameter dan pengaruhnya pada pembagian"
+    TT ws, "SHIFT_MAX_LOAD (10.5)", "Kapasitas default tipe SHIFT", "Batas load per posisi SHIFT.", "Naikkan agar Shift menerima lebih banyak; turunkan agar beban pindah ke OD / lainnya."
+    TT ws, "OD_MAX_LOAD (7.5)", "Kapasitas default tipe OD", "Batas load per posisi OD.", "Naikkan agar OD menampung lebih banyak. Over capacity? lihat bagian 8."
+    TT ws, "HYBRID_MAX_LOAD (3.5)", "Kapasitas default tipe HYBRID", "(n/a)", "(n/a)"
+    TT ws, "MIDDAY_MAX_LOAD (3.5)", "Kapasitas default tipe MIDDAY", "(n/a)", "(n/a)"
+    TT ws, "DAY_START_TIME (06:00)", "Awal shift siang", "Siang = setelah ini sampai NIGHT_START_TIME. Deadline tepat di jam ini masuk shift malam.", "Mengubah pembagian report siang / malam."
+    TT ws, "NIGHT_START_TIME (18:00)", "Awal shift malam", "Deadline tepat di jam ini masuk shift siang.", "(n/a)"
+    TT ws, "BIWEEKLY_REFERENCE_DATE (19-Oct-2026)", "Hari pertama Week A", "Gunakan hari Senin. Minggu berikutnya Week B, lalu A, dan seterusnya.", "Geser 7 hari untuk menukar Week A / B."
+    TT ws, "ROLE_PENALTY (100)", "Penalti bila report tidak ke role pilihannya", "Dikali Role_Priority report.", "Naikkan = role lebih dipatuhi; turunkan = beban lebih merata antar role."
+    TT ws, "MINUTES_PER_LOAD (60)", "Menit kerja per 1.0 load", "Dipakai menghitung Assigned Time dan terlambat.", "Turunkan jika kerja lebih cepat (late berkurang). 0 = pengecekan terlambat dimatikan."
+    TT ws, "DEADLINE_WINDOW_MIN (90)", "Jendela waktu penumpukan deadline", "Report dengan deadline dalam jendela ini dianggap menumpuk.", "Disarankan 90-120. Terlalu lebar = hampir semua dianggap menumpuk."
+    TT ws, "W_TOTAL (6)", "Bobot keseimbangan load total", "Makin besar, load makin diratakan antar posisi (menurut persen kapasitas).", "Naikkan bila ada posisi terlalu penuh dan lainnya kosong."
+    TT ws, "W_DEADLINE (3)", "Bobot penumpukan deadline", "Makin besar, deadline berdekatan makin disebar ke PIC berbeda.", "Naikkan bila satu PIC sering kebagian banyak report berdekatan."
+    TT ws, "CONT_PENALTY (5)", "Penalti per site berbeda untuk satu PIC", "Mendorong satu PIC memegang site yang sama.", "Naikkan = pengelompokan site lebih kuat (bisa mengorbankan keseimbangan)."
+    TT ws, "CAP_PENALTY (100000)", "Penalti per 1.0 load di atas kapasitas", "Membuat kapasitas hampir menjadi batas keras.", "Jaga paling besar dibanding penalti lain (minimal 100 kali ROLE_PENALTY)."
+    TT ws, "DEADLINE_PENALTY (50000)", "Penalti per report yang diperkirakan terlambat", "Prioritas kedua setelah kapasitas.", "Naikkan agar deadline lebih diutamakan daripada role / keseimbangan."
+    TT ws, "REBALANCE_MAX_PASSES (20)", "Jumlah putaran perbaikan saat GENERATE", "Tiap putaran mencoba memindah / menukar report bila biaya turun.", "Naikkan bila hasil terasa belum rapi; makin besar makin lama."
+    TT ws, "WARN_UTIL_PCT (90)", "Batas peringatan kuning (% kapasitas)", "Posisi di atas persentase ini diberi warning kuning.", "Turunkan untuk peringatan dini."
+    TT ws, "CONC_WARN_LOAD (3)", "Batas warning penumpukan", "Warning bila satu PIC punya load lebih dari ini dalam satu jendela.", "Samakan dengan DEADLINE_WINDOW_MIN dibagi MINUTES_PER_LOAD (120 / 60 = 2)."
+    TT ws, "EARLY_CUTOFF_1 / 2 (10:00 / 12:00)", "Kolom 'Load due by' di dashboard", "Menunjukkan load per PIC yang jatuh tempo sampai jam itu.", "Hanya tampilan, tidak mempengaruhi pembagian."
+    TT ws, "MIN_GAP_MIN (30)", "Jeda minimal antar deadline report berurutan satu PIC", "Cegah report berturut-turut.", "0 = nonaktif. Naikkan untuk jeda lebih longgar."
+    TT ws, "GAP_PENALTY (150)", "Penalti per pasangan report yang terlalu rapat", "Aturan lunak.", "Naikkan agar jeda lebih dipatuhi; muncul warning Back-to-back jika masih terjadi."
+    TT ws, "END_PENALTY (100000)", "Penalti per jam melewati Max_End_Time", "Berlaku untuk posisi yang punya Max_End_Time.", "Turunkan bila batas jam boleh dilonggarkan; naikkan untuk batas yang hampir keras."
+    TT ws, "REOPT_PASSES (60)", "Putaran perbaikan pada ITERATE AGAIN", "Lebih panjang daripada saat GENERATE.", "Naikkan untuk pencarian lebih teliti (lebih lama)."
+    TT ws, "LOAD_MODE (History)", "Sumber load report", "History = load dari 10_LOAD_MATRIX; Manual = kolom Load di master.", "Ubah ke Manual bila history belum cukup. Manual juga mematikan skala kapasitas."
+    TT ws, "W_HARD (2)", "Bobot penyebaran report sulit", "Report sulit (percentile tinggi di matrix) disebar ke PIC berbeda.", "Naikkan bila satu PIC sering kebagian banyak report sulit; 0 = nonaktif."
+    TT ws, "HARD_PREF_TYPE (kosong)", "Role untuk report sulit", "Isi SHIFT / OD / HYBRID / MIDDAY agar report sulit yang Preferred_Role-nya kosong diarahkan ke role itu.", "Kosong = tidak ada arahan."
+    TT ws, "HARD_PREF_WEIGHT (1)", "Kekuatan arahan role report sulit", "Pengali ROLE_PENALTY untuk arahan di atas.", "Naikkan agar lebih dipatuhi."
+
+    TS ws, "8. MEMBACA HASIL DAN MENGATASI MASALAH"
+    TT ws, "Status LATE +n min", "Perkiraan selesai melewati deadline n menit", "Penyebab: terlalu banyak report awal pada satu PIC.", "Tambah posisi di roster, majukan Start_Time, turunkan MINUTES_PER_LOAD, longgarkan deadline, atau ITERATE AGAIN."
+    TT ws, "OVER CAPACITY / capacity exceeded", "Load melebihi Max_Load", "Bisa karena CAP_PENALTY terlalu kecil atau total load memang melebihi kapasitas posisi bertugas.", "Naikkan CAP_PENALTY ke 100000; bila masih, tambah posisi bertugas atau naikkan Max_Load."
+    TT ws, "NON-PREF ROLE", "Report tidak ke role pilihan", "Terjadi bila role pilihan penuh atau tidak bertugas.", "Naikkan Role_Priority / ROLE_PENALTY, atau tambah posisi role itu."
+    TT ws, "Back-to-back reports", "Dua report satu PIC kurang dari MIN_GAP_MIN", "Aturan lunak.", "Naikkan GAP_PENALTY atau tambah posisi; deadline yang sama persis pasti memicu ini."
+    TT ws, "Deadline concentration", "Terlalu banyak load jatuh tempo berdekatan pada satu PIC", "(n/a)", "Naikkan W_DEADLINE, atau sesuaikan DEADLINE_WINDOW_MIN dan CONC_WARN_LOAD."
+    TT ws, "UNASSIGNED", "Report belum punya PIC", "Biasanya Assign_To menunjuk posisi yang tidak bertugas, atau tidak ada yang bertugas.", "Isi nama posisi itu di roster, atau pilih PIC lain di final list."
+    TT ws, "Assignment_Type", "AUTO / MANUAL / FIXED", "MANUAL (oranye) = diganti manual. FIXED (biru) = Assign_To.", "RESET AUTO ASSIGNMENT menghapus MANUAL."
+    TT ws, "Cost (dashboard)", "Total biaya semua PIC", "Makin kecil makin baik.", "Dipakai ITERATE AGAIN untuk membandingkan hasil."
+
+    TS ws, "9. HISTORY, LOAD MATRIX DAN LOAD OTOMATIS (sheet 09_HISTORY dan 10_LOAD_MATRIX)"
+    TT ws, "Alur", "Isi history, matrix menghitung, GENERATE memakai", "Isi 09_HISTORY setiap report selesai dibuat. 10_LOAD_MATRIX menghitung ulang sendiri (rumus). GENERATE memakai load baru.", "Tekan GENERATE setelah history berubah. Tekan REFRESH LOAD MATRIX bila Excel dalam mode calculation manual."
+    TT ws, "History: Date, Shift, Position", "Tanggal, Day / Night, kode posisi pembuat report", "Satu baris = satu report yang benar-benar dibuat.", "Ketik baris baru tepat di bawah tabel (tabel melebar otomatis)."
+    TT ws, "History: Site, Sensor, Report_Type", "Kunci pencocokan ke master report", "Site + Sensor + Report_Type harus sama dengan Site + Radar + Frequency di 01_MASTER_REPORT.", "Tulis sama persis dengan master. Report tanpa history memakai Load manual x skala."
+    TT ws, "History: Start, Finished, Time_of_Creation_Min", "Jam mulai, selesai, lama pembuatan (menit)", "Time_of_Creation_Min = Finished - Start (otomatis, melewati tengah malam pun benar).", "Boleh ketik angka untuk menimpa rumus."
+    TT ws, "History: Email_Sent", "Jam email terkirim", "Informasi pelengkap.", "Tidak dipakai dalam skor."
+    TT ws, "History: Status", "Done / Unable", "Unable = report tidak bisa dibuat karena radar tidak bisa diakses (link down / data lost).", "Skor diatur di tabel Status (default Done 1, Unable 0.3)."
+    TT ws, "History: Event_Trend (TARP)", "Level 1-4", _
+   "Klasifikasi pola event pada report berdasarkan level TARP.", _
+   "TARP 1 = No sig; TARP 2 = Linear; TARP 3 = Progressive; TARP 4 = Failure pattern, rapid movement, fall of ground. Skor default: 0, 0.33, 0.67, 1."
+    TT ws, "History: Connection", "Poor / Fair / Good", "Kondisi koneksi ke radar.", "Default skor: Poor 1, Fair 0.5, Good 0."
+    TT ws, "History: Difficulty", "1, 2 atau 3", "Tingkat kesulitan membuat report.", "Default skor: 1 = 0.33, 2 = 0.67, 3 = 1."
+    TT ws, "History: Remark", "Event yang ada di report saat itu", "Catatan bebas.", "Tidak dipakai dalam skor."
+    TT ws, "Matrix: faktor dan bobot", "Time of creation, Status, Event trend, Connection, Report type, Difficulty", "Skor mentah per report = rata-rata berbobot enam faktor (0-1).", "Ubah bobot di sel kuning E5:E10 pada 10_LOAD_MATRIX. Boleh angka apa saja; dibagi total bobot."
+    TT ws, "Matrix: minggu vs baseline", "Window (days) dan Week weight", "Tiap faktor = Week weight x rata-rata N hari terakhir + (1 - Week weight) x rata-rata seluruh history report itu.", "Week weight default 0.7. 1 = hanya minggu ini, 0 = hanya baseline. Window end kosong = tanggal history terbaru."
+    TT ws, "Matrix: faktor waktu", "Time of creation", "Rata-rata menit pembuatan (campuran minggu dan baseline) diberi percentile terhadap semua report.", "Makin lama dibuat, makin tinggi percentile."
+    TT ws, "Matrix: Load 0-1", "Load_Pct dan Hist_Load", "Load_Pct = percentile rank skor mentah di antara semua report. Hist_Load = Load floor + (1 - Load floor) x Load_Pct.", "Load floor (default 0.1) mencegah load 0. Isi 0 untuk load murni 0-1."
+    TT ws, "Matrix: Minimum records", "Jumlah history minimal", "Report dengan history kurang dari batas ini tidak dipakai (Source = Manual x scale).", "Naikkan agar load hanya dari data yang cukup."
+    TT ws, "Load scale", "Pembanding kapasitas", "Load scale = total load history / total Load manual untuk report aktif yang punya history.", "Kapasitas default (SHIFT 10.5, OD 7.5, HYBRID dan MIDDAY 3.5) dikali scale agar sebanding dengan load baru. MINUTES_PER_LOAD dan CAP_PENALTY dibagi scale, CONC_WARN_LOAD dikali scale. Max_Load yang diketik manual tidak diskalakan."
+    TT ws, "Hard report", "Report sulit", "Report dengan Load_Pct >= Hard percentile (default 0.75) dianggap sulit.", "W_HARD menyebar report sulit ke PIC berbeda. HARD_PREF_TYPE + HARD_PREF_WEIGHT mengarahkan report sulit ke role tertentu bila Preferred_Role kosong."
+    TT ws, "Kolom Applied_Load", "Load yang dipakai GENERATE", "Terlihat di 10_LOAD_MATRIX dan di 04_REPORT_POOL.", "Kolom Source menunjukkan asalnya: History, Manual x scale, atau Manual."
+
+    With ws.Range(ws.Cells(3, 1), ws.Cells(mTR, 4))
+        .WrapText = True
+        .VerticalAlignment = xlTop
+    End With
+    ws.Range(ws.Cells(3, 1), ws.Cells(mTR, 4)).Rows.AutoFit
+    ws.Activate
+    ActiveWindow.DisplayGridlines = False
+End Sub
+
+'==============================================================================
+'  HISTORY -> LOAD MATRIX -> LOAD, CAPACITY SCALE, HARD REPORTS
+'==============================================================================
+'Load scale = (sum of history based loads) / (sum of the manual loads of the same reports).
+'Capacities (10.5 / 7.5 / 3.5) are multiplied by it so that capacity stays proportional to the new loads.
+Private Function CurrentLoadScale() As Double
+    Dim v As Variant
+    CurrentLoadScale = 1
+    If UCase$(Txt(SettingRaw("LOAD_MODE", "HISTORY"))) = "MANUAL" Then Exit Function
+    If Not SheetExists(SH_MATRIX) Then Exit Function
+    On Error Resume Next
+    v = ThisWorkbook.names("Load_Scale").RefersToRange.Value
+    If Err.Number <> 0 Then
+        Err.Clear
+        Exit Function
+    End If
+    On Error GoTo 0
+    If IsError(v) Then Exit Function
+    If IsNumeric(v) Then
+        If CDbl(v) > 0 Then CurrentLoadScale = CDbl(v)
+    End If
+End Function
+
+Private Function MatrixCol(ws As Worksheet, ByVal nm As String) As Long
+    Dim c As Long
+    For c = 1 To 40
+        If StrComp(Txt(ws.Cells(HDR_MATRIX, c).Value), nm, vbTextCompare) = 0 Then
+            MatrixCol = c
+            Exit Function
+        End If
+    Next c
+End Function
+
+Private Sub LoadMatrixCache()
+    Dim ws As Worksheet, a As Variant, lastR As Long, i As Long, n As Long
+    Dim cID As Long, cLoad As Long, cHS As Long, cHF As Long
+    mMatN = 0
+    If Not SheetExists(SH_MATRIX) Then Exit Sub
+    Set ws = GetWS(SH_MATRIX)
+    cID = MatrixCol(ws, "Report_ID"): cLoad = MatrixCol(ws, "Applied_Load")
+    cHS = MatrixCol(ws, "Hard_Score"): cHF = MatrixCol(ws, "Hard_Flag")
+    If cID = 0 Or cLoad = 0 Then Exit Sub
+    lastR = ws.Cells(ws.Rows.Count, cID).End(xlUp).Row
+    If lastR <= HDR_MATRIX Then Exit Sub
+    a = ws.Range(ws.Cells(HDR_MATRIX + 1, 1), ws.Cells(lastR, 40)).Value
+    ReDim mMatId(1 To UBound(a, 1))
+    ReDim mMatLoad(1 To UBound(a, 1))
+    ReDim mMatHS(1 To UBound(a, 1))
+    ReDim mMatHard(1 To UBound(a, 1))
+    For i = 1 To UBound(a, 1)
+        If Len(Txt(a(i, cID))) > 0 And Len(Txt(a(i, cLoad))) > 0 Then
+            If IsNumeric(a(i, cLoad)) Then
+                n = n + 1
+                mMatId(n) = Txt(a(i, cID))
+                mMatLoad(n) = CDbl(a(i, cLoad))
+                mMatHS(n) = 0
+                mMatHard(n) = False
+                If cHS > 0 Then
+                    If Len(Txt(a(i, cHS))) > 0 Then
+                        If IsNumeric(a(i, cHS)) Then mMatHS(n) = CDbl(a(i, cHS))
+                    End If
+                End If
+                If cHF > 0 Then mMatHard(n) = (Txt(a(i, cHF)) = "1")
+            End If
+        End If
+    Next i
+    mMatN = n
+End Sub
+
+Private Function MatrixInfo(ByVal id As String, ByRef applied As Double, ByRef hs As Double, ByRef hard As Boolean) As Boolean
+    Dim i As Long
+    For i = 1 To mMatN
+        If StrComp(mMatId(i), id, vbTextCompare) = 0 Then
+            applied = mMatLoad(i): hs = mMatHS(i): hard = mMatHard(i)
+            MatrixInfo = True
+            Exit Function
+        End If
+    Next i
+End Function
+
+Public Sub RefreshLoadMatrix()
+    Dim v As Variant
+    If Not SheetExists(SH_MATRIX) Then
+        MsgBox "Please run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    Application.Calculate
+    v = ThisWorkbook.names("Load_Scale").RefersToRange.Value
+    MsgBox "Load matrix recalculated." & vbCrLf & "Load scale applied to capacity: " & Format(v, "0.000") & vbCrLf & _
+           "Press GENERATE REPORTING LIST to use the new loads.", vbInformation
+End Sub
+
+Public Sub GoToHistory()
+    If Not SheetExists(SH_HIST) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_HIST).Activate
+End Sub
+
+Public Sub GoToMatrix()
+    If Not SheetExists(SH_MATRIX) Then
+        MsgBox "Sheet not found. Run SetupReportingSystem first.", vbExclamation
+        Exit Sub
+    End If
+    GetWS(SH_MATRIX).Activate
+End Sub
+
+Private Sub NameCell(ByVal nm As String, ByVal addr As String)
+    mStep = "name " & nm
+    ThisWorkbook.names.Add Name:=nm, RefersTo:="='" & SH_MATRIX & "'!" & addr
+End Sub
+
+Private Sub DefineMapNames()
+    NameCell "Map_Status", "$G$5:$H$6"
+    NameCell "Map_Trend", "$J$5:$K$8"
+    NameCell "Map_Conn", "$M$5:$N$7"
+    NameCell "Map_Type", "$P$5:$Q$7"
+    NameCell "Map_Diff", "$S$5:$T$7"
+    NameCell "M_WinDays", "$B$4"
+    NameCell "M_WinEnd", "$B$5"
+    NameCell "M_WinStart", "$B$6"
+    NameCell "M_WinEndCalc", "$B$7"
+    NameCell "M_WeekW", "$B$8"
+    NameCell "M_MinN", "$B$9"
+    NameCell "M_LoadMin", "$B$10"
+    NameCell "M_HardPct", "$B$11"
+    NameCell "Load_Scale_Raw", "$B$12"
+    NameCell "Load_Scale", "$B$13"
+    NameCell "W_Time", "$E$5"
+    NameCell "W_Status", "$E$6"
+    NameCell "W_Trend", "$E$7"
+    NameCell "W_Conn", "$E$8"
+    NameCell "W_Type", "$E$9"
+    NameCell "W_Diff", "$E$10"
+    ThisWorkbook.names.Add Name:="Load_Mode", RefersTo:="=IFERROR(INDEX(tblSettings[Value],MATCH(""LOAD_MODE"",tblSettings[Key],0)),""HISTORY"")"
+End Sub
+
+'==============================================================================
+'  09_HISTORY : one row per report actually made (with sample data)
+'==============================================================================
+Private Sub BuildHistorySheet()
+    Dim ws As Worksheet, lo As ListObject, keys As Variant, arr() As Variant
+    Dim d As Long, k As Long, r As Long, nRows As Long, dt As Date, v As Long, dur As Double
+    Dim dl As Double, st As Double, tr As String, cn As String, stt As String, rmk As String
+    Set ws = GetWS(SH_HIST)
+    ws.Tab.Color = RGB(112, 48, 160)
+    DefineMapNames
+    '(site, sensor, type, deadline, position, shift, base minutes, usual connection, difficulty)
+    keys = Array(Array("Site A", "Radar 1", "Daily", "09:00", "OD1", "Day", 12, "Good", 1), _
+                 Array("Site A", "Radar 2", "Daily", "10:00", "OD2", "Day", 18, "Fair", 2), _
+                 Array("Site B", "Radar 1", "Daily", "10:30", "OD3", "Day", 35, "Fair", 3), _
+                 Array("Site C", "Radar 1", "Daily", "11:00", "OD4", "Day", 8, "Good", 1), _
+                 Array("Site D", "Radar 1", "Weekly", "13:00", "SR1", "Day", 45, "Fair", 2), _
+                 Array("Site E", "Radar 1", "Weekly", "14:00", "SR2", "Day", 60, "Poor", 3), _
+                 Array("Site F", "Radar 1", "Daily", "15:00", "OD5", "Day", 20, "Good", 2), _
+                 Array("Site H", "Radar 1", "Daily", "09:00", "SR3", "Day", 40, "Poor", 3), _
+                 Array("Site J", "Radar 1", "Daily", "18:30", "SR1", "Night", 15, "Good", 1), _
+                 Array("Site K", "Radar 1", "Daily", "21:30", "SR2", "Night", 30, "Fair", 2))
+    For d = 0 To 20
+        dt = DateSerial(2026, 10, 5) + d
+        For k = 0 To 9
+            If keys(k)(2) = "Daily" Or Weekday(dt, vbMonday) = 1 Then nRows = nRows + 1
+        Next k
+    Next d
+    ReDim arr(1 To nRows + 1, 1 To 20)
+    arr(1, 1) = "Date": arr(1, 2) = "Shift": arr(1, 3) = "Position": arr(1, 4) = "Site": arr(1, 5) = "Sensor"
+    arr(1, 6) = "Start": arr(1, 7) = "Finished": arr(1, 8) = "Time_of_Creation_Min": arr(1, 9) = "Email_Sent"
+    arr(1, 10) = "Report_Type": arr(1, 11) = "Status": arr(1, 12) = "Event_Trend": arr(1, 13) = "Connection"
+    arr(1, 14) = "Difficulty": arr(1, 15) = "Remark": arr(1, 16) = "Status_Score": arr(1, 17) = "Trend_Score"
+    arr(1, 18) = "Conn_Score": arr(1, 19) = "Type_Score": arr(1, 20) = "Diff_Score"
+    r = 1
+    For d = 0 To 20
+        dt = DateSerial(2026, 10, 5) + d
+        For k = 0 To 9
+            If keys(k)(2) = "Daily" Or Weekday(dt, vbMonday) = 1 Then
+                r = r + 1
+                v = ((d * 7 + k * 5) Mod 9) - 4
+                dur = keys(k)(6) + v
+                If d >= 14 And (k = 2 Or k = 7) Then dur = dur + 10      'heavier last week
+                stt = "Done"
+                cn = keys(k)(7)
+                tr = CStr(Choose(((d + k) Mod 4) + 1, 2, 3, 1, 4))
+                If d >= 14 And k = 7 Then tr = "3"
+                
+                If ((d + k) Mod 13) = 0 Then
+                    stt = "Unable": cn = "Poor": dur = 5: tr = "1"
+                End If
+                Select Case tr
+                    Case "1": rmk = "TARP 1 - No significant event"
+                    Case "2": rmk = "TARP 2 - Linear trend"
+                    Case "3": rmk = "TARP 3 - Progressive trend"
+                    Case "4": rmk = "TARP 4 - Failure pattern, rapid movement, or fall of ground"
+                End Select
+                If stt = "Unable" Then rmk = "Radar link down - unable to access radar"
+                dl = HM(CStr(keys(k)(3)))
+                st = dl - 1# / 24#
+                arr(r, 1) = dt
+                arr(r, 2) = keys(k)(5)
+                arr(r, 3) = keys(k)(4)
+                arr(r, 4) = keys(k)(0)
+                arr(r, 5) = keys(k)(1)
+                arr(r, 6) = st
+                arr(r, 7) = st + dur / 1440#
+                arr(r, 9) = st + (dur + 2) / 1440#
+                arr(r, 10) = keys(k)(2)
+                arr(r, 11) = stt
+                arr(r, 12) = tr
+                arr(r, 13) = cn
+                arr(r, 14) = keys(k)(8)
+                arr(r, 15) = rmk
+            End If
+        Next k
+    Next d
+    ws.Range(ws.Cells(1, 1), ws.Cells(r, 20)).Value = arr
+    Set lo = MakeTable(ws, r - 1, 20, TBL_HIST)
+    '--- HISTORY CALCULATED COLUMNS (robust version)
+    mStep = "history calculated columns - validate table"
+
+    If lo Is Nothing Then
+        Err.Raise vbObjectError + 2001, "BuildHistorySheet", _
+                  "History table was not created."
+    End If
+
+    If lo.DataBodyRange Is Nothing Then
+        Err.Raise vbObjectError + 2002, "BuildHistorySheet", _
+                  "History table contains no data rows."
+    End If
+
+    'Validate required columns before writing formulas
+    mStep = "history calculated columns - validate headers"
+
+    Dim requiredCols As Variant
+    Dim colName As Variant
+
+    requiredCols = Array( _
+        "Start", "Finished", "Time_of_Creation_Min", _
+        "Status", "Status_Score", _
+        "Event_Trend", "Trend_Score", _
+        "Connection", "Conn_Score", _
+        "Report_Type", "Type_Score", _
+        "Difficulty", "Diff_Score")
+
+    For Each colName In requiredCols
+        If ColIdxOpt(lo, CStr(colName)) = 0 Then
+            Err.Raise vbObjectError + 2003, "BuildHistorySheet", _
+                      "Missing history table column: " & CStr(colName)
+        End If
+    Next colName
+
+    'Time_of_Creation_Min: Start = column F, Finished = column G
+    mStep = "history formula Time_of_Creation_Min"
+    lo.ListColumns("Time_of_Creation_Min").DataBodyRange.FormulaR1C1 = _
+        "=IF(AND(ISNUMBER(RC[-2]),ISNUMBER(RC[-1]))," & _
+        "MOD(RC[-1]-RC[-2],1)*1440,"""")"
+
+    'Status_Score: Status is column K
+    mStep = "history formula Status_Score"
+    lo.ListColumns("Status_Score").DataBodyRange.FormulaR1C1 = _
+        "=IFERROR(VLOOKUP(RC[-5],Map_Status,2,FALSE),"""")"
+
+    'Trend_Score: Event_Trend is column L
+    mStep = "history formula Trend_Score"
+    lo.ListColumns("Trend_Score").DataBodyRange.FormulaR1C1 = _
+        "=IFERROR(VLOOKUP(RC[-5],Map_Trend,2,FALSE),"""")"
+
+    'Conn_Score: Connection is column M
+    mStep = "history formula Conn_Score"
+    lo.ListColumns("Conn_Score").DataBodyRange.FormulaR1C1 = _
+        "=IFERROR(VLOOKUP(RC[-5],Map_Conn,2,FALSE),"""")"
+
+    'Type_Score: Report_Type is column J
+    mStep = "history formula Type_Score"
+    lo.ListColumns("Type_Score").DataBodyRange.FormulaR1C1 = _
+        "=IFERROR(VLOOKUP(RC[-9],Map_Type,2,FALSE),"""")"
+
+    'Diff_Score: Difficulty is column N
+    mStep = "history formula Diff_Score"
+    lo.ListColumns("Diff_Score").DataBodyRange.FormulaR1C1 = _
+        "=IFERROR(VLOOKUP(RC[-6],Map_Diff,2,FALSE),"""")"
+    ws.Range("A2:A" & r).NumberFormat = "dd-mmm-yyyy"
+    ws.Range("F2:G" & r).NumberFormat = "hh:mm"
+    ws.Range("I2:I" & r).NumberFormat = "hh:mm"
+    ws.Range("H2:H" & r).NumberFormat = "0.0"
+    ws.Range("P2:T" & r).NumberFormat = "0.00"
+    ws.Range("P1:T1").Interior.Color = RGB(128, 128, 128)
+    ListValidation lo.ListColumns("Shift").DataBodyRange, "List_Shift2"
+    ListValidation lo.ListColumns("Report_Type").DataBodyRange, "List_Frequency"
+    ListValidation lo.ListColumns("Status").DataBodyRange, "List_HistStatus"
+    ListValidation lo.ListColumns("Event_Trend").DataBodyRange, "List_Trend"
+    ListValidation lo.ListColumns("Connection").DataBodyRange, "List_Conn"
+    ListValidation lo.ListColumns("Difficulty").DataBodyRange, "List_Diff"
+    ws.Columns("A:T").ColumnWidth = 13
+    ws.Columns("C:E").ColumnWidth = 11
+    ws.Columns("H").ColumnWidth = 22: ws.Columns("L").ColumnWidth = 15: ws.Columns("O").ColumnWidth = 40
+    ws.Range("V1").Value = "HOW TO USE (full guide: 00_TUTORIAL)"
+    ws.Range("V1").Font.Bold = True
+    ws.Range("V2").Value = "* One row = one report actually made. Type new rows directly under the table (it extends automatically)."
+    ws.Range("V3").Value = "* Site + Sensor + Report_Type must match Site + Radar + Frequency in 01_MASTER_REPORT."
+    ws.Range("V4").Value = "* Start / Finished / Email_Sent are clock times. Time_of_Creation_Min = Finished - Start (type a number to override)."
+    ws.Range("V5").Value = "* Status: Done or Unable. Event_Trend uses TARP levels 1-4."
+    ws.Range("V6").Value = "* TARP 1: No sig; TARP 2: Linear; TARP 3: Progressive; TARP 4: Failure pattern, rapid movement, fall of ground."
+    ws.Range("V7").Value = "* Connection: Poor, Fair, Good. Difficulty: 1, 2 or 3. Remark: event details."
+    ws.Range("V8").Value = "* Grey columns are calculated scores from mapping tables on 10_LOAD_MATRIX."
+    ws.Range("V9").Value = "* 10_LOAD_MATRIX updates automatically when history rows are added."
+    ws.Columns("U").ColumnWidth = 3
+End Sub
+
+'==============================================================================
+'  10_LOAD_MATRIX : weighted score per report (formulas, live) -> percentile rank -> load 0-1
+'==============================================================================
+Private Sub MF(ws As Worksheet, ByVal col As String, ByVal f As String)
+    mStep = "matrix formula column " & col
+    ws.Range(col & MAT_FIRST & ":" & col & MAT_LAST).Formula = f
+End Sub
+
+Private Sub BuildMatrixSheet()
+    Dim ws As Worksheet, hdr As Variant, i As Long, kk As String, wk As String, tpl As String, cols As Variant
+    Dim fc As Variant, names As Variant, f As String
+    Set ws = GetWS(SH_MATRIX)
+    ws.Tab.Color = RGB(112, 48, 160)
+    ws.Cells.Font.Name = "Calibri"
+    ws.Range("A1").Value = "LOAD MATRIX - report load from history (percentile rank 0-1). Yellow cells are editable."
+    ws.Range("A1").Font.Bold = True: ws.Range("A1").Font.Size = 15: ws.Range("A1").Font.Color = RGB(31, 78, 121)
+    ws.Rows(2).RowHeight = 30
+
+    'parameters
+    mStep = "matrix parameters and maps"
+    ws.Range("A4").Value = "Window (days)": ws.Range("B4").Value = 7
+    ws.Range("A5").Value = "Window end (blank = latest history date)"
+    ws.Range("A6").Value = "Window start (calculated)"
+    ws.Range("B6").Formula = "=M_WinEndCalc-M_WinDays+1"
+    ws.Range("A7").Value = "Window end (calculated)"
+    ws.Range("B7").Formula = "=IF(M_WinEnd<>"""",M_WinEnd,IF(COUNT(tblHistory[Date])=0,TODAY(),MAX(tblHistory[Date])))"
+    ws.Range("A8").Value = "Week weight vs baseline (0-1)": ws.Range("B8").Value = 0.7
+    ws.Range("A9").Value = "Minimum records for a history load": ws.Range("B9").Value = 3
+    ws.Range("A10").Value = "Load floor (minimum load)": ws.Range("B10").Value = 0.1
+    ws.Range("A11").Value = "Hard report = load percentile >=": ws.Range("B11").Value = 0.75
+    ws.Range("A12").Value = "Load scale (calculated)"
+    ws.Range("B12").Formula = "=IF(SUM($Y$" & MAT_FIRST & ":$Y$" & MAT_LAST & ")>0,SUM($X$" & MAT_FIRST & ":$X$" & MAT_LAST & ")/SUM($Y$" & MAT_FIRST & ":$Y$" & MAT_LAST & "),1)"
+    ws.Range("A13").Value = "Load scale applied to capacity"
+    ws.Range("B13").Formula = "=IF(UPPER(Load_Mode&"""")=""MANUAL"",1,Load_Scale_Raw)"
+    ws.Range("B6:B7").NumberFormat = "dd-mmm-yyyy"
+    ws.Range("B5").NumberFormat = "dd-mmm-yyyy"
+    ws.Range("B12:B13").NumberFormat = "0.000"
+    ws.Range("A4:A13").Font.Bold = True
+    ws.Range("A3").Value = "PARAMETERS": ws.Range("A3").Font.Bold = True
+
+    'weights
+    ws.Range("D3").Value = "WEIGHTS (any positive numbers)": ws.Range("D3").Font.Bold = True
+    ws.Range("D4").Value = "Factor": ws.Range("E4").Value = "Weight"
+    ws.Range("D5").Value = "Time of creation": ws.Range("E5").Value = 30
+    ws.Range("D6").Value = "Status (done / unable)": ws.Range("E6").Value = 15
+    ws.Range("D7").Value = "Event trend": ws.Range("E7").Value = 20
+    ws.Range("D8").Value = "Radar connection": ws.Range("E8").Value = 15
+    ws.Range("D9").Value = "Report type": ws.Range("E9").Value = 10
+    ws.Range("D10").Value = "Difficulty (1-3)": ws.Range("E10").Value = 10
+    ws.Range("D11").Value = "Total": ws.Range("E11").Formula = "=SUM(E5:E10)"
+    ws.Range("D11:E11").Font.Bold = True
+
+    'mapping tables (score 0-1 of every category)
+    ws.Range("G3").Value = "SCORE OF EACH CATEGORY (0 = light work, 1 = heavy work)": ws.Range("G3").Font.Bold = True
+    ws.Range("G4:H4").Value = Array("Status", "Score")
+    ws.Range("G5:H5").Value = Array("Done", 1)
+    ws.Range("G6:H6").Value = Array("Unable", 0.3)
+    ws.Range("J4:K4").Value = Array("TARP_Level", "Score")
+    ws.Range("J5:K5").Value = Array(1, 0)
+    ws.Range("J6:K6").Value = Array(2, 0.33)
+    ws.Range("J7:K7").Value = Array(3, 0.67)
+    ws.Range("J8:K8").Value = Array(4, 1)
+    ws.Range("M4:N4").Value = Array("Connection", "Score")
+    ws.Range("M5:N5").Value = Array("Poor", 1)
+    ws.Range("M6:N6").Value = Array("Fair", 0.5)
+    ws.Range("M7:N7").Value = Array("Good", 0)
+    ws.Range("P4:Q4").Value = Array("Report_Type", "Score")
+    ws.Range("P5:Q5").Value = Array("Daily", 0.5)
+    ws.Range("P6:Q6").Value = Array("Weekly", 0.8)
+    ws.Range("P7:Q7").Value = Array("Biweekly", 1)
+    ws.Range("S4:T4").Value = Array("Difficulty", "Score")
+    ws.Range("S5:T5").Value = Array(1, 0.33)
+    ws.Range("S6:T6").Value = Array(2, 0.67)
+    ws.Range("S7:T7").Value = Array(3, 1)
+    ws.Range("G9:I9").Value = Array("Capacity type", "Base", "Scaled")
+    ws.Range("G10").Value = "SHIFT": ws.Range("H10").Formula = "=INDEX(tblSettings[Value],MATCH(""SHIFT_MAX_LOAD"",tblSettings[Key],0))"
+    ws.Range("G11").Value = "OD": ws.Range("H11").Formula = "=INDEX(tblSettings[Value],MATCH(""OD_MAX_LOAD"",tblSettings[Key],0))"
+    ws.Range("G12").Value = "HYBRID": ws.Range("H12").Formula = "=INDEX(tblSettings[Value],MATCH(""HYBRID_MAX_LOAD"",tblSettings[Key],0))"
+    ws.Range("G13").Value = "MIDDAY": ws.Range("H13").Formula = "=INDEX(tblSettings[Value],MATCH(""MIDDAY_MAX_LOAD"",tblSettings[Key],0))"
+    ws.Range("I10:I13").Formula = "=H10*Load_Scale"
+    ws.Range("H10:I13").NumberFormat = "0.00"
+    For Each fc In Array("G4:H4", "J4:K4", "M4:N4", "P4:Q4", "S4:T4", "G9:I9", "D4:E4")
+        StyleHeader ws.Range(CStr(fc))
+    Next fc
+
+    'matrix header
+    hdr = Array("No", "Report_ID", "Site", "Sensor", "Type", "Active", "Manual_Load", "N_all", "N_week", "Time_week", "Time_all", _
+        "Time_blend", "Time_vs_base", "F_Time", "F_Status", "F_Trend", "F_Conn", "F_Type", "F_Diff", "Raw_Score", "Load_Pct", _
+        "Hist_Load", "Eligible", "Pair_New", "Pair_Old", "Applied_Load", "Hard_Flag", "Hard_Score", "Source", "Rank")
+    ws.Range(ws.Cells(HDR_MATRIX, 1), ws.Cells(HDR_MATRIX, 30)).Value = hdr
+    StyleHeader ws.Range(ws.Cells(HDR_MATRIX, 1), ws.Cells(HDR_MATRIX, 30))
+    ws.Range("Z" & HDR_MATRIX).Interior.Color = RGB(0, 128, 0)
+
+    kk = "tblHistory[Site],$C16,tblHistory[Sensor],$D16,tblHistory[Report_Type],$E16"
+    wk = "tblHistory[Date],"">=""&M_WinStart,tblHistory[Date],""<=""&M_WinEndCalc"
+    MF ws, "A", "=ROW()-" & HDR_MATRIX
+    MF ws, "B", "=IFERROR(INDEX(tblMaster[Report_ID],$A16)&"""","""")"
+    MF ws, "C", "=IF($B16="""","""",INDEX(tblMaster[Site],$A16)&"""")"
+    MF ws, "D", "=IF($B16="""","""",INDEX(tblMaster[Radar],$A16)&"""")"
+    MF ws, "E", "=IF($B16="""","""",INDEX(tblMaster[Frequency],$A16)&"""")"
+    MF ws, "F", "=IF($B16="""","""",INDEX(tblMaster[Active],$A16)&"""")"
+    MF ws, "G", "=IF($B16="""","""",N(INDEX(tblMaster[Load],$A16)))"
+    MF ws, "H", "=IF($B16="""","""",COUNTIFS(" & kk & "))"
+    MF ws, "I", "=IF($B16="""","""",COUNTIFS(" & kk & "," & wk & "))"
+    MF ws, "J", "=IF(OR($B16="""",N($I16)=0),"""",IFERROR(AVERAGEIFS(tblHistory[Time_of_Creation_Min]," & kk & "," & wk & "),""""))"
+    MF ws, "K", "=IF(OR($B16="""",N($H16)=0),"""",IFERROR(AVERAGEIFS(tblHistory[Time_of_Creation_Min]," & kk & "),""""))"
+    MF ws, "L", "=IF($K16="""","""",IF($J16="""",$K16,M_WeekW*$J16+(1-M_WeekW)*$K16))"
+    MF ws, "M", "=IF(OR($J16="""",$K16="""",N($K16)=0),"""",$J16/$K16-1)"
+    MF ws, "N", "=IF($L16="""","""",IFERROR(PERCENTRANK($L$" & MAT_FIRST & ":$L$" & MAT_LAST & ",$L16),0.5))"
+    tpl = "=IF(OR($B16="""",N($H16)=0),"""",IFERROR(IF(N($I16)=0,AVERAGEIFS(tblHistory[{C}],{K}),M_WeekW*AVERAGEIFS(tblHistory[{C}],{K},{W})+(1-M_WeekW)*AVERAGEIFS(tblHistory[{C}],{K})),""""))"
+    cols = Array("O", "P", "Q", "R", "S")
+    names = Array("Status_Score", "Trend_Score", "Conn_Score", "Type_Score", "Diff_Score")
+    For i = 0 To 4
+        f = Replace(Replace(Replace(tpl, "{C}", CStr(names(i))), "{K}", kk), "{W}", wk)
+        MF ws, CStr(cols(i)), f
+    Next i
+    MF ws, "T", "=IF(OR($B16="""",N($H16)=0,$N16=""""),"""",IFERROR((W_Time*N($N16)+W_Status*N($O16)+W_Trend*N($P16)+W_Conn*N($Q16)+W_Type*N($R16)+W_Diff*N($S16))/(W_Time+W_Status+W_Trend+W_Conn+W_Type+W_Diff),""""))"
+    MF ws, "U", "=IF($T16="""","""",IFERROR(PERCENTRANK($T$" & MAT_FIRST & ":$T$" & MAT_LAST & ",$T16),0.5))"
+    MF ws, "V", "=IF($U16="""","""",ROUND(M_LoadMin+(1-M_LoadMin)*$U16,2))"
+    MF ws, "W", "=IF(AND($B16<>"""",$V16<>"""",N($H16)>=M_MinN),1,0)"
+    MF ws, "X", "=IF(AND($W16=1,$F16=""Yes"",N($G16)>0),$V16,0)"
+    MF ws, "Y", "=IF(AND($W16=1,$F16=""Yes"",N($G16)>0),$G16,0)"
+    MF ws, "Z", "=IF($B16="""","""",IF(UPPER(Load_Mode&"""")=""MANUAL"",N($G16),IF($W16=1,$V16,N($G16)*Load_Scale)))"
+    MF ws, "AA", "=IF(AND($W16=1,N($U16)>=M_HardPct),1,0)"
+    MF ws, "AB", "=IF($W16=1,$T16,"""")"
+    MF ws, "AC", "=IF($B16="""","""",IF(UPPER(Load_Mode&"""")=""MANUAL"",""Manual"",IF($W16=1,""History"",""Manual x scale"")))"
+    MF ws, "AD", "=IF($V16="""","""",RANK($U16,$U$" & MAT_FIRST & ":$U$" & MAT_LAST & "))"
+
+    ws.Range("J" & MAT_FIRST & ":L" & MAT_LAST).NumberFormat = "0.0"
+    ws.Range("M" & MAT_FIRST & ":M" & MAT_LAST).NumberFormat = "0%"
+    ws.Range("N" & MAT_FIRST & ":V" & MAT_LAST).NumberFormat = "0.00"
+    ws.Range("X" & MAT_FIRST & ":Z" & MAT_LAST).NumberFormat = "0.00"
+    ws.Range("AB" & MAT_FIRST & ":AB" & MAT_LAST).NumberFormat = "0.00"
+    ws.Range("G" & MAT_FIRST & ":G" & MAT_LAST).NumberFormat = "0.0#"
+    mStep = "matrix colour scale"
+    On Error Resume Next
+    With ws.Range("V" & MAT_FIRST & ":V" & MAT_LAST).FormatConditions.AddColorScale(3)
+        .ColorScaleCriteria(1).FormatColor.Color = RGB(198, 239, 206)
+        .ColorScaleCriteria(2).FormatColor.Color = RGB(255, 235, 156)
+        .ColorScaleCriteria(3).FormatColor.Color = RGB(255, 199, 206)
+    End With
+    On Error GoTo 0
+    ws.Columns("A:AD").ColumnWidth = 12
+    ws.Columns("A").ColumnWidth = 38
+    ws.Columns("B").ColumnWidth = 14: ws.Columns("D").ColumnWidth = 24: ws.Columns("G").ColumnWidth = 16
+    ws.Columns("J").ColumnWidth = 14: ws.Columns("M").ColumnWidth = 14: ws.Columns("S").ColumnWidth = 12
+    ws.Range("A2").Value = "Load = percentile rank (0-1) of the weighted score of each report. Week = last N days of 09_HISTORY compared with the baseline of ALL history."
+    ws.Range("A2").WrapText = False
+
+    AddButton ws, "btnRefresh", "REFRESH LOAD MATRIX", ws.Range("M2").Left, ws.Range("M2").Top + 2, 170, 26, "RefreshLoadMatrix", RGB(112, 48, 160), 10
+    AddButton ws, "btnHist", "OPEN HISTORY", ws.Range("M2").Left + 180, ws.Range("M2").Top + 2, 120, 26, "GoToHistory", RGB(31, 78, 121), 10
+    AddButton ws, "btnInput", "INPUT", ws.Range("M2").Left + 310, ws.Range("M2").Top + 2, 80, 26, "GoToInput", RGB(128, 128, 128), 10
+
+    mStep = "matrix protect"
+    'protect formulas; only the yellow cells stay editable
+    ws.Range("B4:B5,B8:B11,E5:E10,H5:H7,K5:K7,N5:N7,Q5:Q7,T5:T7").Interior.Color = RGB(255, 242, 204)
+    ws.Cells.Locked = True
+    ws.Range("B4:B5,B8:B11,E5:E10,H5:H7,K5:K7,N5:N7,Q5:Q7,T5:T7").Locked = False
+    ws.Protect AllowFormattingColumns:=True
+End Sub
+
+
+
+
+
+

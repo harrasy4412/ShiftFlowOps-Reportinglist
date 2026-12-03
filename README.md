@@ -1,11 +1,23 @@
-<div align="center">
+# ShiftFlow Ops — Reporting List Automation
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplikasi web statis (100% client-side, tanpa backend) untuk otomasi pembagian jadwal reporting harian/malam, perhitungan Load Matrix berbasis History Log, dan ekspor file Excel (`.xlsx`).
 
-  <h1>Built with AI Studio</h2>
+File `index.html`, `404.html`, `.nojekyll`, dan folder `site-assets/` di root repository sudah berbentuk HTML statis siap pakai sehingga dapat langsung dipublikasikan dari branch `main` tanpa proses build di server atau GitHub Actions.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Cara Publish Langsung dari Branch `main` (GitHub Pages)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Upload / push seluruh file repository ini ke branch `main` di GitHub.
+2. Buka **Settings → Pages** di repository GitHub Anda.
+3. Pada **Build and deployment → Source**, pilih **Deploy from a branch**.
+4. Pilih Branch **`main`** dan folder **`/ (root)`**, lalu klik **Save**.
+5. Website otomatis aktif di `https://<username>.github.io/<nama-repository>/`.
 
-</div>
+## Mengubah Kode & Regenerasi HTML Statis (Opsional)
+
+Jika Anda mengedit kode sumber di `src/` atau `app.html`:
+
+```bash
+npm install
+npm run dev    # Preview lokal di port 3000
+npm run build  # Regenerasi index.html, 404.html, dan site-assets/ di root + dist/
+```

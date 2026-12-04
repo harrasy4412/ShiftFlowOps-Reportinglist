@@ -35,7 +35,7 @@ function getQueueShiftKey(shiftDate: string, isNight: boolean): string {
   return `${shiftDate}__${isNight ? 'Night' : 'Day'}`;
 }
 
-interface PersistedWorkspace {
+export interface PersistedWorkspace {
   master: MasterReport[];
   personnel: PersonnelPosition[];
   roster: RosterEntry[];
@@ -693,6 +693,33 @@ export function useReportingStore() {
     [notify]
   );
 
+  const replaceWorkspaceFromCloud = useCallback(
+    (payload: Partial<PersistedWorkspace>): boolean => {
+      if (!payload || !Array.isArray(payload.master) || !Array.isArray(payload.personnel)) {
+        return false;
+      }
+      setState({
+        master: payload.master,
+        personnel: payload.personnel,
+        roster: payload.roster || [],
+        history: payload.history || [],
+        matrixSettings: payload.matrixSettings || DEFAULT_MATRIX_SETTINGS,
+        settings: { ...DEFAULT_SETTINGS, ...(payload.settings || {}) },
+        manualDate: payload.manualDate || '',
+        shiftSelection: payload.shiftSelection || 'Auto',
+        lastRun: payload.lastRun ?? null,
+        queueByShift: payload.queueByShift || {},
+        runsByShift: payload.runsByShift || {},
+        emailConfigs:
+          Array.isArray(payload.emailConfigs) && payload.emailConfigs.length > 0
+            ? upgradeUntouchedEmailDefaults(payload.emailConfigs)
+            : buildDefaultEmailConfigs(payload.master),
+      });
+      return true;
+    },
+    []
+  );
+
   return {
     state,
     matrixSummary,
@@ -728,5 +755,6 @@ export function useReportingStore() {
     resetAllSampleData,
     exportBackupJson,
     importBackupJson,
+    replaceWorkspaceFromCloud,
   };
 }

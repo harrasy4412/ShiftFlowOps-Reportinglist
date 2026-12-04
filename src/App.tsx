@@ -8,21 +8,26 @@ import {
   Grid3X3,
   History,
   ListChecks,
+  LogOut,
   Mail,
   Menu,
   Play,
+  RefreshCw,
   Settings,
   TableProperties,
+  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { useReportingStore } from './hooks/useReportingStore';
+import { useSupabaseSync } from './hooks/useSupabaseSync';
 import { TabView } from './types/reporting';
 import { DailyInputView } from './views/DailyInputView';
 import { DashboardView } from './views/DashboardView';
 import { FinalListView } from './views/FinalListView';
 import { HistoryView } from './views/HistoryView';
+import { LoginView } from './views/LoginView';
 import { MasterView } from './views/MasterView';
 import { MatrixView } from './views/MatrixView';
 import { OutlookCompilerView } from './views/OutlookCompilerView';
@@ -110,7 +115,26 @@ export default function App() {
     resetAllSampleData,
     exportBackupJson,
     importBackupJson,
+    replaceWorkspaceFromCloud,
   } = useReportingStore();
+
+  const {
+    authUser,
+    displayUsername,
+    authChecking,
+    syncStatus,
+    syncMessage,
+    lastSyncedAt,
+    lastSyncedBy,
+    handleAuthSuccess,
+    pullFromCloud,
+    pushToCloud,
+    signOut,
+  } = useSupabaseSync({
+    state,
+    replaceWorkspaceFromCloud,
+    onNotify: notify,
+  });
 
   const requestGenerate = () => {
     if (manualOverridesExist) {
@@ -145,10 +169,24 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+        <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs font-medium text-slate-600">
+          Memeriksa sesi login Supabase...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <LoginView onAuthSuccess={handleAuthSuccess} />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Bar Contract: 3 zones with gap-8 */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-8 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 lg:px-6">
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
@@ -195,14 +233,57 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              syncStatus === 'table-missing' ? selectTab('settings') : pushToCloud(false)
+            }
+            className={`hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              syncStatus === 'table-missing' || syncStatus === 'error'
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+            title="Sinkronisasi workspace dengan Supabase"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                syncStatus === 'syncing' ? 'animate-spin text-[#0F4C81]' : 'text-slate-500'
+              }`}
+            />
+            <span>
+              {syncStatus === 'syncing'
+                ? 'Syncing...'
+                : syncStatus === 'table-missing'
+                ? 'Setup SQL'
+                : syncStatus === 'synced'
+                ? 'Synced'
+                : 'Sync'}
+            </span>
+          </button>
+
+          <span className="hidden lg:inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700">
+            <UserIcon className="h-3.5 w-3.5 text-[#0F4C81]" />
+            <span className="max-w-28 truncate">{displayUsername}</span>
+          </span>
+
           <button
             type="button"
             onClick={requestGenerate}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md bg-[#0F4C81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] transition-colors"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md bg-[#0F4C81] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68] transition-colors"
           >
             <Play className="h-3.5 w-3.5" />
             Generate List
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            title="Keluar dari akun"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Keluar</span>
           </button>
         </div>
       </header>
@@ -437,6 +518,13 @@ export default function App() {
                 onExportBackup={exportBackupJson}
                 onImportBackup={importBackupJson}
                 onRequestResetWorkspace={() => setConfirmState({ type: 'factory-reset' })}
+                cloudUser={displayUsername}
+                syncStatus={syncStatus}
+                syncMessage={syncMessage}
+                lastSyncedAt={lastSyncedAt}
+                lastSyncedBy={lastSyncedBy}
+                onPullCloud={() => void pullFromCloud(false)}
+                onPushCloud={() => void pushToCloud(false)}
               />
             )}
 

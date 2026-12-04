@@ -1,0 +1,784 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Calendar, Clock, History, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import { durationMinutes, formatDisplayDate, minToText, parseTimeToMinutes } from '../engine/timeUtils';
+import {
+  GeneratedRun,
+  OBSERVED_TREND_OPTIONS,
+  ObservedTrendType,
+  QueueWorkStatus,
+  ReportQueueEntry,
+  UNABLE_REASON_OPTIONS,
+  UnableReasonType,
+} from '../types/reporting';
+
+interface ReportQueueViewProps {
+  run: GeneratedRun | null;
+  queue: Record<string, ReportQueueEntry>;
+  dayStartTime: string;
+  onUpdateEntry: (reportId: string, patch: Partial<ReportQueueEntry>) => void;
+  onSelectQueueShift: (date: string, shift: 'Day' | 'Night', forceRegenerate?: boolean) => void;
+  onResetQueue: () => void;
+  onSyncToHistory: () => void;
+  onGenerate: () => void;
+}
+
+type StatusFilter = 'ALL' | QueueWorkStatus;
+type QueueSort = 'DEADLINE' | 'PIC' | 'STATUS' | 'ID';
+
+function getCurrentHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function getStatusSelectClass(status: QueueWorkStatus): string {
+  if (status === 'Done') {
+    return 'border-emerald-300 bg-emerald-50/70 text-emerald-800 font-semibold';
+  }
+  if (status === 'Unable') {
+    return 'border-red-300 bg-red-50/80 text-red-800 font-semibold';
+  }
+  if (status === 'In Progress') {
+    return 'border-sky-300 bg-sky-50/80 text-[#0F4C81] font-semibold';
+  }
+  return 'border-slate-300 bg-white text-slate-700 font-medium';
+}
+
+function getTrendSelectClass(trend: ObservedTrendType | ''): string {
+  if (!trend) return 'border-slate-200 bg-white text-slate-600';
+  if (
+    trend === 'Failure Pattern' ||
+    trend === 'Slip Pattern' ||
+    trend === 'Rapid Movement' ||
+    trend === 'Material Detachment'
+  ) {
+    return 'border-red-300 bg-red-50/60 text-red-900 font-semibold';
+  }
+  if (trend === 'Progressive') {
+    return 'border-amber-300 bg-amber-50/70 text-amber-900 font-semibold';
+  }
+  if (trend === 'Linear' || trend === 'Regressive') {
+    return 'border-sky-300 bg-sky-50/70 text-[#0F4C81] font-medium';
+  }
+  return 'border-emerald-300 bg-emerald-50/60 text-emerald-900 font-medium';
+}
+
+function formatDurationLabel(startTime: string, endTime: string): string | null {
+  if (!startTime || !endTime) return null;
+  const mins = durationMinutes(startTime, endTime);
+  if (mins === null) return null;
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  return `${mins}m`;
+}
+
+function formatSentDiff(
+  sentTime: string,
+  deadlineMin: number,
+  isNight: boolean,
+  dayStartMin: number
+): {
+  label: string;
+  late: boolean;
+} | null {
+  if (!sentTime) return null;
+  const parsed = parseTimeToMinutes(sentTime);
+  if (!parsed.ok) return null;
+  let sentRel = parsed.minutes;
+  if (isNight && sentRel <= dayStartMin) {
+    sentRel += 1440;
+  }
+  const diff = sentRel - deadlineMin;
+  if (diff > 0) {
+    return { label: `+${diff}m late`, late: true };
+  }
+  if (diff === 0) {
+    return { label: 'On time', late: false };
+  }
+  return { label: `${Math.abs(diff)}m early`, late: false };
+}
+
+export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
+  run,
+  queue,
+  dayStartTime,
+  onUpdateEntry,
+  onSelectQueueShift,
+  onResetQueue,
+  onSyncToHistory,
+  onGenerate,
+}) => {
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [picFilter, setPicFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<QueueSort>('DEADLINE');
+  const [search, setSearch] = useState('');
+  const [draftDate, setDraftDate] = useState<string>(
+    run?.shiftDate || new Date().toISOString().slice(0, 10)
+  );
+  const [draftShift, setDraftShift] = useState<'Day' | 'Night'>(
+    run?.isNight ? 'Night' : 'Day'
+  );
+
+  useEffect(() => {
+    if (run) {
+      setDraftDate(run.shiftDate);
+      setDraftShift(run.isNight ? 'Night' : 'Day');
+    }
+  }, [run]);
+
+  const items = useMemo(() => {
+    if (!run) return [];
+    const personByCode = new Map(run.personnel.map((p) => [p.code, p]));
+    return run.reports.map((report) => {
+      const asg = run.assignments[report.id];
+      const person = asg?.personCode ? personByCode.get(asg.personCode) || null : null;
+      const entry: ReportQueueEntry = queue[report.id] || {
+        reportId: report.id,
+        status: 'Not Started',
+        shiftOverride: '',
+        startTime: '',
+        endTime: '',
+        done: false,
+        observedTrend: '',
+        unableReason: '',
+        sentTime: '',
+      };
+      return { report, asg, person, entry };
+    });
+  }, [run, queue]);
+
+  const counts = useMemo(() => {
+    let notStarted = 0;
+    let inProgress = 0;
+    let done = 0;
+    let unable = 0;
+    let sent = 0;
+    let totalDurMin = 0;
+    let durSamples = 0;
+    const activePics = new Set<string>();
+
+    for (const { person, entry } of items) {
+      if (entry.status === 'Done' || entry.done) {
+        done += 1;
+      } else if (entry.status === 'Unable') {
+        unable += 1;
+      } else if (entry.status === 'In Progress') {
+        inProgress += 1;
+        if (person?.displayName) activePics.add(person.displayName);
+      } else {
+        notStarted += 1;
+      }
+      if (entry.sentTime.trim()) {
+        sent += 1;
+      }
+      if (entry.startTime && entry.endTime) {
+        const d = durationMinutes(entry.startTime, entry.endTime);
+        if (d !== null) {
+          totalDurMin += d;
+          durSamples += 1;
+        }
+      }
+    }
+
+    return {
+      total: items.length,
+      notStarted,
+      inProgress,
+      done,
+      unable,
+      sent,
+      activePicCount: activePics.size,
+      avgDurMin: durSamples > 0 ? Math.round(totalDurMin / durSamples) : null,
+    };
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const statusOrder: Record<QueueWorkStatus, number> = {
+      'In Progress': 0,
+      'Not Started': 1,
+      Unable: 2,
+      Done: 3,
+    };
+
+    const filtered = items.filter(({ report, person, entry }) => {
+      if (statusFilter !== 'ALL' && entry.status !== statusFilter) {
+        return false;
+      }
+      if (picFilter !== 'ALL') {
+        if (picFilter === 'UNASSIGNED' && person !== null) return false;
+        if (picFilter !== 'UNASSIGNED' && person?.code !== picFilter) return false;
+      }
+      if (q) {
+        const picName = person?.displayName.toLowerCase() || '';
+        const picCode = person?.code.toLowerCase() || '';
+        return (
+          report.id.toLowerCase().includes(q) ||
+          report.site.toLowerCase().includes(q) ||
+          report.radar.toLowerCase().includes(q) ||
+          report.frequency.toLowerCase().includes(q) ||
+          report.reportName.toLowerCase().includes(q) ||
+          (entry.observedTrend || '').toLowerCase().includes(q) ||
+          (entry.unableReason || '').toLowerCase().includes(q) ||
+          picName.includes(q) ||
+          picCode.includes(q)
+        );
+      }
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'PIC') {
+        const pa = a.person?.displayName || 'ZZZ';
+        const pb = b.person?.displayName || 'ZZZ';
+        const cmp = pa.localeCompare(pb);
+        if (cmp !== 0) return cmp;
+        return a.report.deadlineMin - b.report.deadlineMin;
+      }
+      if (sortBy === 'STATUS') {
+        const cmp = statusOrder[a.entry.status] - statusOrder[b.entry.status];
+        if (cmp !== 0) return cmp;
+        return a.report.deadlineMin - b.report.deadlineMin;
+      }
+      if (sortBy === 'ID') {
+        return a.report.id.localeCompare(b.report.id, undefined, { numeric: true });
+      }
+      if (a.report.deadlineMin !== b.report.deadlineMin) {
+        return a.report.deadlineMin - b.report.deadlineMin;
+      }
+      return a.report.id.localeCompare(b.report.id, undefined, { numeric: true });
+    });
+  }, [items, statusFilter, picFilter, sortBy, search]);
+
+  if (!run) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
+        <h2 className="text-lg font-semibold text-slate-900">Report Queue Empty</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Select a date &amp; shift or generate a reporting list so PICs can track execution status, observed trends, unable reasons, and timestamps.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <input
+            type="date"
+            value={draftDate}
+            onChange={(e) => setDraftDate(e.target.value)}
+            aria-label="Queue target date"
+            className="font-mono-num rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+          />
+          <button
+            type="button"
+            onClick={() => onSelectQueueShift(draftDate, 'Day', true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            Load Dayshift
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectQueueShift(draftDate, 'Night', true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            Load Nightshift
+          </button>
+          <button
+            type="button"
+            onClick={onGenerate}
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-[#0F4C81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0c3d68]"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Generate Reporting List
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const defaultShiftLabel: 'Day' | 'Night' = run.isNight ? 'Night' : 'Day';
+  const parsedDayStart = parseTimeToMinutes(dayStartTime);
+  const dayStartMin = parsedDayStart.ok ? parsedDayStart.minutes : 360;
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Report Queue ({run.shiftTitle})
+          </h1>
+          <p className="mt-1 text-xs text-slate-600">
+            <span className="font-mono-num">{formatDisplayDate(run.shiftDate)}</span>
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num">{counts.total}</span> reports
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num">{counts.notStarted}</span> not started
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num font-semibold text-[#0F4C81]">{counts.inProgress}</span> in progress
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num font-semibold text-emerald-700">{counts.done}</span> done
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num font-semibold text-red-700">{counts.unable}</span> unable
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="font-mono-num">{counts.sent}</span> sent
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onResetQueue}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Queue
+          </button>
+          <button
+            type="button"
+            onClick={onSyncToHistory}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md bg-[#0F4C81] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68]"
+          >
+            <History className="h-3.5 w-3.5" />
+            Sync to History
+          </button>
+        </div>
+      </div>
+
+      {/* Date & Shift Switcher Bar */}
+      <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-slate-500" />
+            <span className="text-xs font-semibold text-slate-700">Queue Date &amp; Shift</span>
+          </div>
+
+          <input
+            type="date"
+            value={draftDate}
+            onChange={(e) => {
+              const nextDate = e.target.value;
+              setDraftDate(nextDate);
+              if (nextDate) {
+                onSelectQueueShift(nextDate, draftShift);
+              }
+            }}
+            aria-label="Queue shift date"
+            className="font-mono-num rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+          />
+
+          <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+            {(['Day', 'Night'] as const).map((sh) => (
+              <button
+                key={sh}
+                type="button"
+                onClick={() => {
+                  setDraftShift(sh);
+                  onSelectQueueShift(draftDate, sh);
+                }}
+                className={`whitespace-nowrap shrink-0 rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                  draftShift === sh
+                    ? 'bg-white text-[#0F4C81] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {sh === 'Day' ? 'Dayshift' : 'Nightshift'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectQueueShift(draftDate, draftShift, true)}
+          className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:self-auto"
+          title="Rebuild this date & shift queue from latest Master Reports & Roster"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Rebuild From Master List
+        </button>
+      </div>
+
+      {/* Summary Metrics Strip */}
+      <div className="grid grid-cols-2 divide-x divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white sm:grid-cols-5 sm:divide-y-0">
+        <div className="px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">Not Started</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-slate-900">{counts.notStarted}</span>
+            <span className="font-mono-num text-xs text-slate-500">/ {counts.total}</span>
+          </div>
+        </div>
+        <div className="px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">In Progress</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-[#0F4C81]">{counts.inProgress}</span>
+            <span className="text-xs text-slate-500">
+              {counts.activePicCount > 0 ? `${counts.activePicCount} PIC active` : 'No active PIC'}
+            </span>
+          </div>
+        </div>
+        <div className="px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">Done</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-emerald-700">{counts.done}</span>
+            <span className="font-mono-num text-xs text-slate-500">
+              {counts.total > 0 ? `${Math.round((counts.done / counts.total) * 100)}%` : '0%'}
+            </span>
+          </div>
+        </div>
+        <div className="px-4 py-3">
+          <div className="text-xs font-medium text-slate-500">Unable</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-red-700">{counts.unable}</span>
+            <span className="text-xs text-slate-500">Link / connection</span>
+          </div>
+        </div>
+        <div className="col-span-2 px-4 py-3 sm:col-span-1">
+          <div className="text-xs font-medium text-slate-500">Sent &amp; Avg Duration</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-mono-num text-xl font-bold text-slate-900">{counts.sent}</span>
+            <span className="font-mono-num text-xs text-slate-500">
+              {counts.avgDurMin !== null ? `· ${counts.avgDurMin}m avg` : '· sent'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Filters Bar */}
+      <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
+            {(
+              [
+                ['ALL', `All (${counts.total})`],
+                ['Not Started', `Not Started (${counts.notStarted})`],
+                ['In Progress', `In Progress (${counts.inProgress})`],
+                ['Done', `Done (${counts.done})`],
+                ['Unable', `Unable (${counts.unable})`],
+              ] as Array<[StatusFilter, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key)}
+                className={`whitespace-nowrap shrink-0 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  statusFilter === key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={picFilter}
+            onChange={(e) => setPicFilter(e.target.value)}
+            aria-label="Filter queue by PIC"
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#0F4C81] focus:outline-none"
+          >
+            <option value="ALL">All PICs ({run.personnel.length})</option>
+            {run.personnel.map((p) => (
+              <option key={p.code} value={p.code}>
+                {p.displayName} [{p.code}]
+              </option>
+            ))}
+            <option value="UNASSIGNED">Unassigned</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as QueueSort)}
+            aria-label="Sort report queue"
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#0F4C81] focus:outline-none"
+          >
+            <option value="DEADLINE">Sort: Deadline</option>
+            <option value="PIC">Sort: PIC</option>
+            <option value="STATUS">Sort: Status</option>
+            <option value="ID">Sort: Report ID</option>
+          </select>
+        </div>
+
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search ID, PIC, site, trend, reason..."
+          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none lg:w-64"
+        />
+      </div>
+
+      {/* Report Queue Grid */}
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                <th className="px-3 py-2.5 whitespace-nowrap">Report ID</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">PIC</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Shift</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Site</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Radar</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Report Type</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Deadline</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Start Time</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">End Time</th>
+                <th className="px-3 py-2.5 text-center whitespace-nowrap">Done</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Observed Trend</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Unable Reason</th>
+                <th className="px-3 py-2.5 whitespace-nowrap">Sent Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredItems.map(({ report, person, entry }) => {
+                const effectiveRowShift = entry.shiftOverride || defaultShiftLabel;
+                const durLabel = formatDurationLabel(entry.startTime, entry.endTime);
+                const sentDiff = formatSentDiff(
+                  entry.sentTime,
+                  report.deadlineMin,
+                  effectiveRowShift === 'Night',
+                  dayStartMin
+                );
+                const rowBg =
+                  entry.status === 'Done'
+                    ? 'bg-emerald-50/35'
+                    : entry.status === 'Unable'
+                    ? 'bg-red-50/35'
+                    : entry.status === 'In Progress'
+                    ? 'bg-sky-50/40'
+                    : 'bg-white';
+
+                return (
+                  <tr key={report.id} className={`${rowBg} hover:bg-slate-50/90 transition-colors`}>
+                    <td className="font-mono-num px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">
+                      {report.id}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <select
+                        value={entry.status}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as QueueWorkStatus;
+                          onUpdateEntry(report.id, {
+                            status: nextStatus,
+                            done: nextStatus === 'Done',
+                          });
+                        }}
+                        aria-label={`Status for ${report.id}`}
+                        className={`rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none ${getStatusSelectClass(
+                          entry.status
+                        )}`}
+                      >
+                        <option value="Not Started">Not Started</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Done">Done</option>
+                        <option value="Unable">Unable</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      {person ? (
+                        <span className="font-medium text-slate-900">
+                          {person.displayName}
+                          <span className="ml-1.5 font-mono-num text-[11px] font-normal text-slate-500">
+                            · {person.code}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="font-medium text-red-700">Unassigned</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <select
+                        value={effectiveRowShift}
+                        onChange={(e) =>
+                          onUpdateEntry(report.id, {
+                            shiftOverride: e.target.value as 'Day' | 'Night',
+                          })
+                        }
+                        aria-label={`Shift for ${report.id}`}
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-[#0F4C81] focus:outline-none"
+                      >
+                        <option value="Day">Day</option>
+                        <option value="Night">Night</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-2 text-slate-800 whitespace-nowrap">{report.site}</td>
+                    <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{report.radar}</td>
+                    <td className="px-3 py-2 text-slate-700 whitespace-nowrap" title={report.reportName}>
+                      {report.frequency}
+                    </td>
+                    <td className="font-mono-num px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                      {minToText(report.deadlineMin)}
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          value={entry.startTime}
+                          onChange={(e) =>
+                            onUpdateEntry(report.id, { startTime: e.target.value })
+                          }
+                          aria-label={`Start time for ${report.id}`}
+                          className="font-mono-num w-[104px] rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateEntry(report.id, { startTime: getCurrentHHMM() })
+                          }
+                          title="Stamp current time as Start Time"
+                          aria-label={`Stamp current start time for ${report.id}`}
+                          className="inline-flex items-center justify-center rounded border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-slate-300 hover:text-[#0F4C81]"
+                        >
+                          <Clock className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          value={entry.endTime}
+                          onChange={(e) =>
+                            onUpdateEntry(report.id, { endTime: e.target.value })
+                          }
+                          aria-label={`End time for ${report.id}`}
+                          className="font-mono-num w-[104px] rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateEntry(report.id, { endTime: getCurrentHHMM() })
+                          }
+                          title="Stamp current time as End Time"
+                          aria-label={`Stamp current end time for ${report.id}`}
+                          className="inline-flex items-center justify-center rounded border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-slate-300 hover:text-[#0F4C81]"
+                        >
+                          <Clock className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {durLabel && (
+                        <div className="mt-0.5 font-mono-num text-[11px] text-slate-500">
+                          Duration: {durLabel}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-center whitespace-nowrap">
+                      <label className="inline-flex cursor-pointer items-center justify-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={entry.done}
+                          onChange={(e) =>
+                            onUpdateEntry(report.id, { done: e.target.checked })
+                          }
+                          aria-label={`Done status for ${report.id}`}
+                          className="h-4 w-4 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
+                        />
+                        <span
+                          className={`text-xs font-medium ${
+                            entry.done
+                              ? 'text-emerald-700'
+                              : entry.status === 'Unable'
+                              ? 'text-red-700'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {entry.done ? 'Yes' : entry.status === 'Unable' ? 'Unable' : 'No'}
+                        </span>
+                      </label>
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <select
+                        value={entry.observedTrend || ''}
+                        onChange={(e) =>
+                          onUpdateEntry(report.id, {
+                            observedTrend: e.target.value as ObservedTrendType | '',
+                          })
+                        }
+                        disabled={entry.status === 'Unable'}
+                        aria-label={`Observed trend for ${report.id}`}
+                        className={`w-[162px] rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${getTrendSelectClass(
+                          entry.observedTrend || ''
+                        )}`}
+                      >
+                        <option value="">-- Select Trend --</option>
+                        {OBSERVED_TREND_OPTIONS.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <select
+                        value={entry.unableReason || ''}
+                        onChange={(e) =>
+                          onUpdateEntry(report.id, {
+                            unableReason: e.target.value as UnableReasonType | '',
+                          })
+                        }
+                        disabled={entry.done}
+                        aria-label={`Unable reason for ${report.id}`}
+                        className={`w-[144px] rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${
+                          entry.unableReason
+                            ? 'border-red-300 bg-red-50/70 font-semibold text-red-900'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <option value="">-- Reason --</option>
+                        {UNABLE_REASON_OPTIONS.map((reason) => (
+                          <option key={reason} value={reason}>
+                            {reason}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          value={entry.sentTime}
+                          onChange={(e) =>
+                            onUpdateEntry(report.id, { sentTime: e.target.value })
+                          }
+                          aria-label={`Sent time for ${report.id}`}
+                          className="font-mono-num w-[104px] rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateEntry(report.id, { sentTime: getCurrentHHMM() })
+                          }
+                          title="Stamp current time as Sent Time"
+                          aria-label={`Stamp current sent time for ${report.id}`}
+                          className="inline-flex items-center justify-center rounded border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-slate-300 hover:text-[#0F4C81]"
+                        >
+                          <Clock className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {sentDiff && (
+                        <div
+                          className={`mt-0.5 font-mono-num text-[11px] ${
+                            sentDiff.late ? 'font-semibold text-red-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {sentDiff.label}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredItems.length === 0 && (
+                <tr>
+                  <td colSpan={14} className="px-4 py-10 text-center text-xs text-slate-500">
+                    No reports match the selected queue filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -20,12 +20,18 @@ import {
   MasterReport,
   MatrixSettings,
   PersonnelPosition,
+  QueueWorkStatus,
+  ReportQueueEntry,
   RosterEntry,
   ShiftSelection,
   SystemSettings,
 } from '../types/reporting';
 
 const STORAGE_KEY = 'shiftflow_ops_workspace_v23';
+
+function getQueueShiftKey(shiftDate: string, isNight: boolean): string {
+  return `${shiftDate}__${isNight ? 'Night' : 'Day'}`;
+}
 
 interface PersistedWorkspace {
   master: MasterReport[];
@@ -37,6 +43,23 @@ interface PersistedWorkspace {
   manualDate: string;
   shiftSelection: ShiftSelection;
   lastRun: GeneratedRun | null;
+  queueByShift?: Record<string, Record<string, ReportQueueEntry>>;
+  runsByShift?: Record<string, GeneratedRun>;
+}
+
+function withCachedRun(
+  existing: Record<string, GeneratedRun> | undefined,
+  run: GeneratedRun
+): Record<string, GeneratedRun> {
+  const key = getQueueShiftKey(run.shiftDate, run.isNight);
+  const next = { ...(existing || {}), [key]: run };
+  const keys = Object.keys(next);
+  if (keys.length > 8) {
+    for (const k of keys.slice(0, keys.length - 8)) {
+      if (k !== key) delete next[k];
+    }
+  }
+  return next;
 }
 
 function loadInitialState(): PersistedWorkspace {
@@ -55,6 +78,8 @@ function loadInitialState(): PersistedWorkspace {
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
+          queueByShift: parsed.queueByShift || {},
+          runsByShift: parsed.runsByShift || {},
         };
       }
     }
@@ -89,6 +114,8 @@ function loadInitialState(): PersistedWorkspace {
     manualDate: '',
     shiftSelection: 'Auto',
     lastRun: initialRun,
+    queueByShift: {},
+    runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
   };
 }
 
@@ -147,7 +174,11 @@ export function useReportingStore() {
         matrixSummary,
         state.settings
       );
-      setState((prev) => ({ ...prev, lastRun: run }));
+      setState((prev) => ({
+        ...prev,
+        lastRun: run,
+        runsByShift: withCachedRun(prev.runsByShift, run),
+      }));
       const crit = run.warnings.filter((w) => w.severity === 'CRITICAL').length;
       const warn = run.warnings.filter((w) => w.severity === 'WARNING').length;
       notify(
@@ -173,7 +204,11 @@ export function useReportingStore() {
         state.settings,
         matrixSummary
       );
-      setState((prev) => ({ ...prev, lastRun: nextRun }));
+      setState((prev) => ({
+        ...prev,
+        lastRun: nextRun,
+        runsByShift: withCachedRun(prev.runsByShift, nextRun),
+      }));
       const nManual = Object.values(nextRun.assignments).filter((a) => a.type === 'MANUAL').length;
       notify(
         'info',
@@ -199,7 +234,11 @@ export function useReportingStore() {
       state.settings,
       matrixSummary
     );
-    setState((prev) => ({ ...prev, lastRun: run }));
+    setState((prev) => ({
+      ...prev,
+      lastRun: run,
+      runsByShift: withCachedRun(prev.runsByShift, run),
+    }));
     if (improved) {
       notify(
         'success',
@@ -285,9 +324,249 @@ export function useReportingStore() {
       manualDate: '',
       shiftSelection: 'Auto',
       lastRun: initialRun,
+      queueByShift: {},
+      runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
     });
     notify('success', 'Workspace reset to factory sample data.');
   }, [notify]);
+
+  const currentQueue = useMemo<Record<string, ReportQueueEntry>>(() => {
+    if (!state.lastRun) return {};
+    const key = getQueueShiftKey(state.lastRun.shiftDate, state.lastRun.isNight);
+    return state.queueByShift?.[key] || {};
+  }, [state.lastRun, state.queueByShift]);
+
+  const selectQueueShift = useCallback(
+    (targetDate: string, targetShift: 'Day' | 'Night', forceRegenerate = false) => {
+      const cleanDate = targetDate || state.lastRun?.shiftDate || new Date().toISOString().slice(0, 10);
+      const isNight = targetShift === 'Night';
+      const key = getQueueShiftKey(cleanDate, isNight);
+      const cached = !forceRegenerate ? state.runsByShift?.[key] : undefined;
+
+      if (cached) {
+        setState((prev) => ({
+          ...prev,
+          manualDate: cleanDate,
+          shiftSelection: targetShift,
+          lastRun: cached,
+        }));
+        notify(
+          'info',
+          `Loaded ${cached.shiftTitle} report queue for ${cleanDate} (${cached.totalReports} reports).`
+        );
+        return;
+      }
+
+      const generated = generateReportingList(
+        cleanDate,
+        targetShift,
+        state.master,
+        state.personnel,
+        state.roster,
+        matrixSummary,
+        state.settings
+      );
+      setState((prev) => ({
+        ...prev,
+        manualDate: cleanDate,
+        shiftSelection: targetShift,
+        lastRun: generated,
+        runsByShift: withCachedRun(prev.runsByShift, generated),
+      }));
+      notify(
+        'success',
+        `${generated.shiftTitle} report queue set for ${cleanDate} (${generated.totalReports} reports).`
+      );
+    },
+    [
+      state.lastRun,
+      state.runsByShift,
+      state.master,
+      state.personnel,
+      state.roster,
+      matrixSummary,
+      state.settings,
+      notify,
+    ]
+  );
+
+  const updateQueueEntry = useCallback(
+    (reportId: string, patch: Partial<ReportQueueEntry>) => {
+      if (!state.lastRun) return;
+      const shiftKey = getQueueShiftKey(state.lastRun.shiftDate, state.lastRun.isNight);
+      setState((prev) => {
+        const allQueues = prev.queueByShift || {};
+        const shiftQueue = allQueues[shiftKey] || {};
+        const existing: ReportQueueEntry = shiftQueue[reportId] || {
+          reportId,
+          status: 'Not Started',
+          shiftOverride: '',
+          startTime: '',
+          endTime: '',
+          done: false,
+          observedTrend: '',
+          unableReason: '',
+          sentTime: '',
+        };
+        const merged: ReportQueueEntry = {
+          ...existing,
+          ...patch,
+          reportId,
+          updatedAt: new Date().toISOString(),
+        };
+
+        if (patch.observedTrend !== undefined && patch.observedTrend !== '' && patch.status === undefined) {
+          merged.status = 'Done';
+          merged.done = true;
+          merged.unableReason = '';
+        } else if (
+          patch.unableReason !== undefined &&
+          patch.unableReason !== '' &&
+          patch.status === undefined
+        ) {
+          merged.status = 'Unable';
+          merged.done = false;
+          merged.observedTrend = '';
+        } else if (patch.done !== undefined && patch.status === undefined) {
+          if (patch.done) {
+            merged.status = 'Done';
+            merged.unableReason = '';
+          } else {
+            merged.status = merged.startTime.trim() ? 'In Progress' : 'Not Started';
+            merged.observedTrend = '';
+          }
+        } else if (patch.status !== undefined) {
+          const st: QueueWorkStatus = patch.status;
+          merged.done = st === 'Done';
+          if (st === 'Done') {
+            merged.unableReason = '';
+          } else if (st === 'Unable') {
+            merged.observedTrend = '';
+          } else {
+            merged.observedTrend = '';
+            merged.unableReason = '';
+          }
+        } else if (
+          patch.startTime !== undefined &&
+          patch.startTime.trim() &&
+          existing.status === 'Not Started' &&
+          !merged.done &&
+          merged.status !== 'Unable'
+        ) {
+          merged.status = 'In Progress';
+        }
+
+        return {
+          ...prev,
+          queueByShift: {
+            ...allQueues,
+            [shiftKey]: {
+              ...shiftQueue,
+              [reportId]: merged,
+            },
+          },
+        };
+      });
+    },
+    [state.lastRun]
+  );
+
+  const resetCurrentQueue = useCallback(() => {
+    if (!state.lastRun) return;
+    const shiftKey = getQueueShiftKey(state.lastRun.shiftDate, state.lastRun.isNight);
+    setState((prev) => {
+      const nextQueues = { ...(prev.queueByShift || {}) };
+      delete nextQueues[shiftKey];
+      return { ...prev, queueByShift: nextQueues };
+    });
+    notify('info', `Reset Report Queue timestamps and statuses for ${state.lastRun.shiftTitle}.`);
+  }, [state.lastRun, notify]);
+
+  const syncQueueToHistory = useCallback(() => {
+    if (!state.lastRun) {
+      notify('warning', 'Generate a reporting list before syncing queue logs.');
+      return;
+    }
+    const run = state.lastRun;
+    const defaultShiftLabel: 'Day' | 'Night' = run.isNight ? 'Night' : 'Day';
+    const shiftKey = getQueueShiftKey(run.shiftDate, run.isNight);
+    const shiftQueue = state.queueByShift?.[shiftKey] || {};
+
+    const finishedReports = run.reports.filter((rep) => {
+      const q = shiftQueue[rep.id];
+      return q && (q.done || q.status === 'Done' || q.status === 'Unable');
+    });
+
+    if (finishedReports.length === 0) {
+      notify('warning', 'No Done or Unable reports in the current queue to sync.');
+      return;
+    }
+
+    const trendToScore = (trend: ReportQueueEntry['observedTrend']): 1 | 2 | 3 | 4 => {
+      if (trend === 'Failure Pattern' || trend === 'Slip Pattern') return 4;
+      if (
+        trend === 'Progressive' ||
+        trend === 'Rapid Movement' ||
+        trend === 'Material Detachment'
+      ) {
+        return 3;
+      }
+      if (trend === 'Linear' || trend === 'Regressive') return 2;
+      return 1;
+    };
+
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    setState((prev) => {
+      const nextHistory = [...prev.history];
+      for (const rep of finishedReports) {
+        const q = shiftQueue[rep.id];
+        const asg = run.assignments[rep.id];
+        const effectiveShift: 'Day' | 'Night' = q.shiftOverride || defaultShiftLabel;
+        const isUnable = q.status === 'Unable';
+        const uid = `Q-${run.shiftDate}-${effectiveShift}-${rep.id}`;
+        const existingIdx = nextHistory.findIndex((h) => h.uid === uid);
+        const detailRemark = isUnable
+          ? `Unable (${q.unableReason || 'Unspecified'})`
+          : q.observedTrend
+          ? `${q.observedTrend}${rep.reportName ? ` · ${rep.reportName}` : ''}`
+          : rep.reportName || rep.remark || '';
+
+        const entry: HistoryEntry = {
+          uid,
+          date: run.shiftDate,
+          shift: effectiveShift,
+          position: asg?.personCode || '-',
+          site: rep.site,
+          sensor: rep.radar,
+          start: q.startTime || '',
+          finished: q.endTime || '',
+          timeOverrideMin: null,
+          emailSent: q.sentTime || '',
+          reportType: rep.frequency,
+          status: isUnable ? 'Unable' : 'Done',
+          eventTrend: isUnable ? 1 : trendToScore(q.observedTrend),
+          connection: q.unableReason === 'Link Down' || q.unableReason === 'Lost connection' ? 'Poor' : 'Good',
+          difficulty: isUnable ? 2 : 1,
+          remark: detailRemark,
+        };
+        if (existingIdx >= 0) {
+          nextHistory[existingIdx] = { ...nextHistory[existingIdx], ...entry };
+          updatedCount += 1;
+        } else {
+          nextHistory.unshift(entry);
+          addedCount += 1;
+        }
+      }
+      return { ...prev, history: nextHistory };
+    });
+
+    notify(
+      'success',
+      `Synced Done/Unable queue items to History Log (${addedCount} added, ${updatedCount} updated).`
+    );
+  }, [state.lastRun, state.queueByShift, notify]);
 
   const exportBackupJson = useCallback(() => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -318,6 +597,8 @@ export function useReportingStore() {
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
+          queueByShift: parsed.queueByShift || {},
+          runsByShift: parsed.runsByShift || {},
         });
         notify('success', 'Workspace backup restored.');
       } catch {
@@ -331,6 +612,7 @@ export function useReportingStore() {
     state,
     matrixSummary,
     manualOverridesExist,
+    currentQueue,
     toast,
     notify,
     dismissToast: () => setToast(null),
@@ -345,6 +627,10 @@ export function useReportingStore() {
     updateMatrixSettings: (matrixSettings: MatrixSettings) =>
       setState((prev) => ({ ...prev, matrixSettings })),
     updateSettings: (settings: SystemSettings) => setState((prev) => ({ ...prev, settings })),
+    updateQueueEntry,
+    selectQueueShift,
+    resetCurrentQueue,
+    syncQueueToHistory,
     runGeneration,
     recalculate,
     iterateAgain,

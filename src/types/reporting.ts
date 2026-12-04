@@ -268,9 +268,42 @@ export interface GeneratedRun {
   statusLine: string;
 }
 
+export type QueueWorkStatus = 'Not Started' | 'In Progress' | 'Done' | 'Unable';
+
+export const OBSERVED_TREND_OPTIONS = [
+  'Failure Pattern',
+  'Slip Pattern',
+  'Material Detachment',
+  'Rapid Movement',
+  'Linear',
+  'Progressive',
+  'Regressive',
+  'No Significant',
+] as const;
+
+export type ObservedTrendType = (typeof OBSERVED_TREND_OPTIONS)[number];
+
+export const UNABLE_REASON_OPTIONS = ['Link Down', 'Lost connection'] as const;
+
+export type UnableReasonType = (typeof UNABLE_REASON_OPTIONS)[number];
+
+export interface ReportQueueEntry {
+  reportId: string;
+  status: QueueWorkStatus;
+  shiftOverride?: 'Day' | 'Night' | '';
+  startTime: string; // HH:MM edited manually by PIC
+  endTime: string; // HH:MM edited manually by PIC
+  done: boolean;
+  observedTrend: ObservedTrendType | '';
+  unableReason: UnableReasonType | '';
+  sentTime: string; // HH:MM edited manually by PIC
+  updatedAt?: string;
+}
+
 export type TabView =
   | 'daily-input'
   | 'final-list'
+  | 'report-queue'
   | 'dashboard'
   | 'pool-trace'
   | 'master'

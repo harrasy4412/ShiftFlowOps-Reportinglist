@@ -7,6 +7,7 @@ import {
   Database,
   Grid3X3,
   History,
+  ListChecks,
   Menu,
   Play,
   Settings,
@@ -25,6 +26,7 @@ import { MasterView } from './views/MasterView';
 import { MatrixView } from './views/MatrixView';
 import { PersonnelView } from './views/PersonnelView';
 import { PoolTraceView } from './views/PoolTraceView';
+import { ReportQueueView } from './views/ReportQueueView';
 import { SettingsView } from './views/SettingsView';
 import { TutorialView } from './views/TutorialView';
 
@@ -39,6 +41,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'daily-input', label: 'Daily Input & Roster', icon: CalendarClock },
       { id: 'final-list', label: 'Final Reporting List', icon: ClipboardList },
+      { id: 'report-queue', label: 'Report Queue', icon: ListChecks },
       { id: 'dashboard', label: 'Operational Dashboard', icon: BarChart3 },
       { id: 'pool-trace', label: 'Pool & Assignment Trace', icon: TableProperties },
     ],
@@ -77,6 +80,7 @@ export default function App() {
     state,
     matrixSummary,
     manualOverridesExist,
+    currentQueue,
     toast,
     notify,
     dismissToast,
@@ -88,6 +92,10 @@ export default function App() {
     updateHistory,
     updateMatrixSettings,
     updateSettings,
+    updateQueueEntry,
+    selectQueueShift,
+    resetCurrentQueue,
+    syncQueueToHistory,
     runGeneration,
     recalculate,
     iterateAgain,
@@ -162,9 +170,9 @@ export default function App() {
             [
               ['daily-input', 'Daily Input'],
               ['final-list', 'Final List'],
+              ['report-queue', 'Report Queue'],
               ['dashboard', 'Dashboard'],
               ['matrix', 'Load Matrix'],
-              ['tutorial', 'Tutorial'],
             ] as Array<[TabView, string]>
           ).map(([id, label]) => (
             <button
@@ -343,12 +351,28 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'report-queue' && (
+              <ReportQueueView
+                run={state.lastRun}
+                queue={currentQueue}
+                dayStartTime={state.settings.DAY_START_TIME}
+                onUpdateEntry={updateQueueEntry}
+                onSelectQueueShift={selectQueueShift}
+                onResetQueue={resetCurrentQueue}
+                onSyncToHistory={syncQueueToHistory}
+                onGenerate={requestGenerate}
+              />
+            )}
+
             {activeTab === 'dashboard' && (
               <DashboardView
                 run={state.lastRun}
+                queue={currentQueue}
+                dayStartTime={state.settings.DAY_START_TIME}
                 onGenerate={requestGenerate}
                 onRecalculate={() => recalculate()}
                 onIterateAgain={iterateAgain}
+                onOpenQueue={() => selectTab('report-queue')}
               />
             )}
 

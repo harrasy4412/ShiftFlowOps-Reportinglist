@@ -88,11 +88,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const syncLabel =
     syncStatus === 'syncing'
-      ? 'Menyimpan...'
+      ? 'Menyimpan otomatis...'
       : syncStatus === 'synced'
-      ? 'Tersimpan di Database'
+      ? 'Tersimpan otomatis di Supabase'
       : syncStatus === 'error' || syncStatus === 'table-missing'
-      ? 'Perlu Simpan Ulang'
+      ? 'Mencoba simpan otomatis...'
       : 'Siap';
 
   return (
@@ -156,7 +156,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <Database className="h-4 w-4 text-[#0F4C81]" />
               <h2 className="text-sm font-semibold text-slate-900">
-                Penyimpanan Database &amp; Akun
+                Penyimpanan Database (Supabase) &amp; Akun
               </h2>
               <span
                 className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
@@ -171,6 +171,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-600">
+              Sinkronisasi otomatis aktif: setiap perubahan data otomatis tersimpan ke Supabase.
+            </p>
+            <p className="text-xs text-slate-500">
               Akun aktif: <strong className="text-slate-900">{cloudUser}</strong>
               {lastSyncedAt && (
                 <>

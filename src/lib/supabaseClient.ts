@@ -9,7 +9,12 @@ export const SUPABASE_PUBLISHABLE_KEY =
 
 export const SINGLE_ACCOUNT_USERNAME = 'gp';
 export const USERNAME_EMAIL_DOMAIN = 'shiftflow-ops.app';
-export const SINGLE_ACCOUNT_EMAIL = `${SINGLE_ACCOUNT_USERNAME}@${USERNAME_EMAIL_DOMAIN}`;
+export const SINGLE_ACCOUNT_EMAIL = `gp-operator@${USERNAME_EMAIL_DOMAIN}`;
+export const FALLBACK_ACCOUNT_EMAILS = [
+  `gp-operator@${USERNAME_EMAIL_DOMAIN}`,
+  `gp@${USERNAME_EMAIL_DOMAIN}`,
+  `admin@${USERNAME_EMAIL_DOMAIN}`,
+];
 
 const CREDENTIAL_NAMESPACE = 'shiftflow-ops-v1';
 // Salted SHA-256 digest of "<namespace>:gp:<password>"
@@ -270,82 +275,67 @@ export async function authenticateSingleAccountWithSupabase(
     return { ok: false, error: check.error || 'Username atau password salah.' };
   }
 
-  try {
-    const signInRes = await supabase.auth.signInWithPassword({
-      email: SINGLE_ACCOUNT_EMAIL,
-      password: passwordInput,
-    });
+  let lastErrorMsg = '';
 
-    if (signInRes.data.session) {
-      return {
-        ok: true,
-        username: SINGLE_ACCOUNT_USERNAME,
-        session: signInRes.data.session,
-        mode: 'supabase',
-      };
-    }
-
-    const msg = (signInRes.error?.message || '').toLowerCase();
-    const isMissingAccount =
-      msg.includes('invalid login credentials') || msg.includes('user not found');
-
-    if (isMissingAccount) {
-      const signUpRes = await supabase.auth.signUp({
-        email: SINGLE_ACCOUNT_EMAIL,
+  for (const email of FALLBACK_ACCOUNT_EMAILS) {
+    try {
+      const signInRes = await supabase.auth.signInWithPassword({
+        email,
         password: passwordInput,
-        options: {
-          data: {
-            username: SINGLE_ACCOUNT_USERNAME,
-          },
-        },
       });
 
-      if (signUpRes.data.session) {
+      if (signInRes.data.session) {
         return {
           ok: true,
           username: SINGLE_ACCOUNT_USERNAME,
-          session: signUpRes.data.session,
+          session: signInRes.data.session,
           mode: 'supabase',
         };
       }
 
-      if ((signUpRes.error?.message || '').toLowerCase().includes('already registered')) {
-        const retryRes = await supabase.auth.signInWithPassword({
-          email: SINGLE_ACCOUNT_EMAIL,
-          password: passwordInput,
-        });
-        if (retryRes.data.session) {
-          return {
-            ok: true,
-            username: SINGLE_ACCOUNT_USERNAME,
-            session: retryRes.data.session,
-            mode: 'supabase',
-          };
-        }
+      if (signInRes.error?.message) {
+        lastErrorMsg = signInRes.error.message;
       }
+    } catch (err) {
+      lastErrorMsg = err instanceof Error ? err.message : 'Koneksi database bermasalah';
     }
-
-    return {
-      ok: true,
-      username: SINGLE_ACCOUNT_USERNAME,
-      session: null,
-      mode: 'local-fallback',
-      warning:
-        signInRes.error?.message ||
-        'Masuk dalam mode lokal sementara karena server cloud belum merespons.',
-    };
-  } catch (err) {
-    return {
-      ok: true,
-      username: SINGLE_ACCOUNT_USERNAME,
-      session: null,
-      mode: 'local-fallback',
-      warning:
-        err instanceof Error
-          ? err.message
-          : 'Masuk dalam mode lokal sementara karena jaringan sedang bermasalah.',
-    };
   }
+
+  try {
+    const signUpRes = await supabase.auth.signUp({
+      email: SINGLE_ACCOUNT_EMAIL,
+      password: passwordInput,
+      options: {
+        data: {
+          username: SINGLE_ACCOUNT_USERNAME,
+        },
+      },
+    });
+
+    if (signUpRes.data.session) {
+      return {
+        ok: true,
+        username: SINGLE_ACCOUNT_USERNAME,
+        session: signUpRes.data.session,
+        mode: 'supabase',
+      };
+    }
+    if (signUpRes.error?.message) {
+      lastErrorMsg = signUpRes.error.message;
+    }
+  } catch (err) {
+    lastErrorMsg = err instanceof Error ? err.message : lastErrorMsg;
+  }
+
+  return {
+    ok: true,
+    username: SINGLE_ACCOUNT_USERNAME,
+    session: null,
+    mode: 'local-fallback',
+    warning:
+      lastErrorMsg ||
+      'Masuk dalam mode lokal sementara karena server database belum merespons.',
+  };
 }
 
 export async function checkSupabaseReachable(): Promise<{

@@ -43,11 +43,11 @@ export function useSupabaseSync({
   const loggedInUsernameRef = useRef<string | null>(null);
   loggedInUsernameRef.current = loggedInUsername;
 
-  // In-memory-only reconnect closure (never persisted) when login occurred while database was unreachable
+  // In-memory-only reconnect closure (never persisted) when login occurred while database was momentarily reconnecting
   const pendingReconnectRef = useRef<(() => Promise<SingleAccountAuthResult>) | null>(null);
 
   const pullAttemptedForUserRef = useRef<string | null>(null);
-  const initialPullDoneForUserRef = useRef<string | null>(null);
+  const initialPullDoneRef = useRef(false);
   const skipNextAutoSaveRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const retryTimerRef = useRef<number | null>(null);
@@ -71,7 +71,7 @@ export function useSupabaseSync({
   }, []);
 
   const resolveActiveSession = useCallback(
-    async (attemptReconnect = false, preserveLocalStateOnConnect = false): Promise<Session | null> => {
+    async (attemptReconnect = true, preserveLocalStateOnConnect = false): Promise<Session | null> => {
       if (sessionRef.current?.user) return sessionRef.current;
 
       try {
@@ -80,7 +80,7 @@ export function useSupabaseSync({
           pendingReconnectRef.current = null;
           if (preserveLocalStateOnConnect) {
             pullAttemptedForUserRef.current = data.session.user.id;
-            initialPullDoneForUserRef.current = data.session.user.id;
+            initialPullDoneRef.current = true;
           }
           sessionRef.current = data.session;
           setSession(data.session);
@@ -97,14 +97,14 @@ export function useSupabaseSync({
             pendingReconnectRef.current = null;
             if (preserveLocalStateOnConnect) {
               pullAttemptedForUserRef.current = reconnectRes.session.user.id;
-              initialPullDoneForUserRef.current = reconnectRes.session.user.id;
+              initialPullDoneRef.current = true;
             }
             sessionRef.current = reconnectRes.session;
             setSession(reconnectRes.session);
             return reconnectRes.session;
           }
         } catch {
-          // Keep pendingReconnectRef intact so user can retry again
+          // Keep pendingReconnectRef intact so auto-retry can continue
         }
       }
 
@@ -120,18 +120,19 @@ export function useSupabaseSync({
         return;
       }
 
-      if (!silent) {
-        setSyncStatus('syncing');
-        setSyncMessage(null);
-      }
+      setSyncStatus('syncing');
+      setSyncMessage(null);
 
-      const activeSession = await resolveActiveSession(!silent, true);
+      const activeSession = await resolveActiveSession(true, true);
       if (!activeSession?.user) {
+        setSyncStatus('error');
+        hasPendingSaveRef.current = true;
         if (!silent) {
           const health = await checkSupabaseReachable();
-          setSyncStatus('error');
           setSyncMessage(health.message);
           onNotify('warning', health.message);
+        } else {
+          setSyncMessage('Menunggu koneksi database...');
         }
         return;
       }
@@ -143,9 +144,6 @@ export function useSupabaseSync({
         retryTimerRef.current = null;
       }
 
-      setSyncStatus('syncing');
-      setSyncMessage(null);
-
       try {
         const actor = formatDisplayUsername(activeSession.user, SINGLE_ACCOUNT_USERNAME);
         const res = await saveCloudWorkspace(stateRef.current, actor);
@@ -155,7 +153,7 @@ export function useSupabaseSync({
           setLastSyncedAt(res.updatedAt || new Date().toISOString());
           setLastSyncedBy(actor);
           if (!silent) {
-            onNotify('success', 'Data berhasil disimpan ke Database.');
+            onNotify('success', 'Data berhasil disimpan ke database (Supabase).');
           }
         } else if (res.tableMissing) {
           resaveQueuedRef.current = false;
@@ -166,6 +164,7 @@ export function useSupabaseSync({
           }
         } else {
           setSyncStatus('error');
+          hasPendingSaveRef.current = true;
           setSyncMessage(res.message || 'Gagal menyimpan ke database.');
           if (allowRetry) {
             retryTimerRef.current = window.setTimeout(() => {
@@ -179,11 +178,9 @@ export function useSupabaseSync({
         }
       } finally {
         savingInFlightRef.current = false;
-        if (resaveQueuedRef.current && sessionRef.current?.user) {
+        if (resaveQueuedRef.current) {
           resaveQueuedRef.current = false;
           void pushToCloud(true, allowRetry);
-        } else {
-          resaveQueuedRef.current = false;
         }
       }
     },
@@ -192,25 +189,19 @@ export function useSupabaseSync({
 
   const pullFromCloud = useCallback(
     async (silent = false) => {
-      if (!silent) {
-        setSyncStatus('syncing');
-        setSyncMessage(null);
-      }
+      setSyncStatus('syncing');
+      setSyncMessage(null);
 
-      const activeSession = await resolveActiveSession(!silent, false);
+      const activeSession = await resolveActiveSession(true, false);
       if (!activeSession?.user) {
+        setSyncStatus('error');
         if (!silent) {
           const health = await checkSupabaseReachable();
-          setSyncStatus('error');
           setSyncMessage(health.message);
           onNotify('warning', health.message);
         }
         return;
       }
-
-      const userId = activeSession.user.id;
-      setSyncStatus('syncing');
-      setSyncMessage(null);
 
       try {
         const res = await fetchCloudWorkspace();
@@ -240,21 +231,24 @@ export function useSupabaseSync({
             setSyncStatus('synced');
             setLastSyncedAt(res.updatedAt || new Date().toISOString());
             setLastSyncedBy(res.updatedBy || null);
+            initialPullDoneRef.current = true;
             if (!silent) {
-              onNotify('success', 'Data berhasil dimuat dari Database.');
+              onNotify('success', 'Data berhasil dimuat dari database (Supabase).');
             }
             return;
           }
         }
 
+        // If cloud was empty, initialize cloud with current workspace state
         const actor = formatDisplayUsername(activeSession.user, SINGLE_ACCOUNT_USERNAME);
         const saved = await saveCloudWorkspace(stateRef.current, actor);
         if (saved.ok) {
           setSyncStatus('synced');
           setLastSyncedAt(saved.updatedAt || new Date().toISOString());
           setLastSyncedBy(actor);
+          initialPullDoneRef.current = true;
           if (!silent) {
-            onNotify('success', 'Data awal berhasil disimpan ke Database.');
+            onNotify('success', 'Data awal berhasil disimpan otomatis ke database.');
           }
         } else if (saved.tableMissing) {
           setSyncStatus('table-missing');
@@ -264,9 +258,7 @@ export function useSupabaseSync({
           setSyncMessage(saved.message || 'Gagal menyimpan data ke database.');
         }
       } finally {
-        if (sessionRef.current?.user?.id === userId) {
-          initialPullDoneForUserRef.current = userId;
-        }
+        initialPullDoneRef.current = true;
       }
     },
     [resolveActiveSession, replaceWorkspaceFromCloud, onNotify]
@@ -308,7 +300,7 @@ export function useSupabaseSync({
         hasPendingSaveRef.current = false;
         resaveQueuedRef.current = false;
         pullAttemptedForUserRef.current = null;
-        initialPullDoneForUserRef.current = null;
+        initialPullDoneRef.current = false;
         setLoggedInUsername(null);
         setSyncStatus('idle');
         setSyncMessage(null);
@@ -323,6 +315,7 @@ export function useSupabaseSync({
     };
   }, [clearTimers]);
 
+  // Initial pull once session is active
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId) return;
@@ -331,10 +324,10 @@ export function useSupabaseSync({
     void pullFromCloud(true);
   }, [session?.user?.id, pullFromCloud]);
 
+  // Debounced auto-save on state change
   useEffect(() => {
-    const userId = session?.user?.id;
-    if (!userId) return;
-    if (initialPullDoneForUserRef.current !== userId) return;
+    if (!isAuthenticated) return;
+    if (!initialPullDoneRef.current && session?.user?.id) return;
     if (syncStatus === 'table-missing') return;
 
     if (skipNextAutoSaveRef.current) {
@@ -358,16 +351,38 @@ export function useSupabaseSync({
         debounceTimerRef.current = null;
       }
     };
-  }, [state, session?.user?.id, syncStatus, pushToCloud]);
+  }, [state, isAuthenticated, session?.user?.id, syncStatus, pushToCloud]);
 
-  // Flush any pending unsaved changes immediately when tab loses visibility
+  // Periodic heartbeat / automatic retry for unsaved changes
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const intervalId = window.setInterval(() => {
+      if (hasPendingSaveRef.current || syncStatus === 'error') {
+        void pushToCloud(true, false);
+      }
+    }, 15000);
+
+    const handleOnlineOrFocus = () => {
+      if (hasPendingSaveRef.current || syncStatus === 'error') {
+        void pushToCloud(true, false);
+      }
+    };
+
+    window.addEventListener('online', handleOnlineOrFocus);
+    window.addEventListener('focus', handleOnlineOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('online', handleOnlineOrFocus);
+      window.removeEventListener('focus', handleOnlineOrFocus);
+    };
+  }, [isAuthenticated, syncStatus, pushToCloud]);
+
+  // Flush pending changes immediately on visibility hidden
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'hidden' &&
-        hasPendingSaveRef.current &&
-        sessionRef.current?.user
-      ) {
+      if (document.visibilityState === 'hidden' && hasPendingSaveRef.current) {
         clearTimers();
         void pushToCloud(true, false);
       }
@@ -396,6 +411,8 @@ export function useSupabaseSync({
         pendingReconnectRef.current = null;
         sessionRef.current = result.session;
         setSession(result.session);
+        pullAttemptedForUserRef.current = result.session.user.id;
+        void pullFromCloud(true);
       } else {
         pendingReconnectRef.current = () =>
           authenticateSingleAccountWithSupabase(username, password);
@@ -408,13 +425,13 @@ export function useSupabaseSync({
         onNotify(
           'warning',
           result.warning ||
-            'Masuk dalam mode lokal sementara karena server database belum merespons. Klik Simpan Ulang setelah server aktif.'
+            'Masuk dalam mode lokal sementara karena server database belum merespons. Perubahan akan otomatis tersimpan saat server aktif.'
         );
       }
 
       return { ok: true };
     },
-    [onNotify]
+    [pullFromCloud, onNotify]
   );
 
   const signOut = useCallback(async () => {
@@ -424,7 +441,7 @@ export function useSupabaseSync({
     }
     pendingReconnectRef.current = null;
     pullAttemptedForUserRef.current = null;
-    initialPullDoneForUserRef.current = null;
+    initialPullDoneRef.current = false;
     hasPendingSaveRef.current = false;
     resaveQueuedRef.current = false;
     try {

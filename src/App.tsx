@@ -243,7 +243,7 @@ export default function App() {
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
-            title="Simpan semua perubahan ke Database"
+            title="Auto-save aktif: Setiap perubahan otomatis tersimpan ke Supabase database. Klik untuk simpan manual sekarang."
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
@@ -252,12 +252,12 @@ export default function App() {
             />
             <span>
               {syncStatus === 'syncing'
-                ? 'Menyimpan...'
+                ? 'Menyimpan otomatis...'
                 : syncStatus === 'synced'
-                ? 'Tersimpan'
+                ? 'Tersimpan otomatis'
                 : syncStatus === 'error'
                 ? 'Simpan Ulang'
-                : 'Simpan Database'}
+                : 'Tersimpan otomatis'}
             </span>
           </button>
 

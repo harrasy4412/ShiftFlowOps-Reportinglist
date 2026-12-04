@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { TUTORIAL_SECTIONS } from '../data/seedData';
 
 export const TutorialView: React.FC = () => {
@@ -46,7 +47,7 @@ export const TutorialView: React.FC = () => {
             <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
               <h2 className="text-sm font-bold text-slate-900">{sec.title}</h2>
             </div>
-            <div className="overflow-x-auto">
+            <TopScrollContainer>
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
@@ -67,7 +68,7 @@ export const TutorialView: React.FC = () => {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TopScrollContainer>
           </section>
         ))}
 

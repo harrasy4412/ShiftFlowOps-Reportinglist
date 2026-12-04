@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ListChecks, Play, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { StatusLabel } from '../components/StatusText';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import {
   durationMinutes,
   formatDisplayDate,
@@ -14,6 +15,7 @@ import {
   ReportQueueEntry,
   UNABLE_REASON_OPTIONS,
   WarningSeverity,
+  normalizeObservedTrends,
 } from '../types/reporting';
 
 interface DashboardViewProps {
@@ -130,9 +132,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (status === 'Done' || q?.done) {
         done += 1;
         if (picCode) perPicQueue[picCode].done += 1;
-        if (q?.observedTrend) {
-          trendCounts[q.observedTrend] += 1;
-          if (HIGH_RISK_TRENDS.has(q.observedTrend)) {
+        const trends = normalizeObservedTrends(q?.observedTrend);
+        if (trends.length > 0) {
+          for (const t of trends) {
+            trendCounts[t] += 1;
+          }
+          if (trends.some((t) => HIGH_RISK_TRENDS.has(t))) {
             highRiskCount += 1;
           } else {
             routineTrendCount += 1;
@@ -229,7 +234,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
         <h2 className="text-lg font-semibold text-slate-900">Operational Dashboard Empty</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Run Generate Reporting List to compute role utilization, PIC workload balance, Report Queue execution charts, and operational warnings.
+          Run Generate Reporting List to compute role utilization, PIC workload balance, Report Progress execution charts, and operational warnings.
         </p>
         <button
           type="button"
@@ -303,7 +308,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <ListChecks className="h-3.5 w-3.5 text-[#0F4C81]" />
-            Open Report Queue
+            Open Report Progress
           </button>
           <button
             type="button"
@@ -324,10 +329,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Operational Summary Strip (Report Queue Live Execution) */}
+      {/* Operational Summary Strip (Report Progress Live Execution) */}
       <div className="grid grid-cols-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
         <div className="px-4 py-3.5">
-          <div className="text-xs font-medium text-slate-500">Queue Completion</div>
+          <div className="text-xs font-medium text-slate-500">Progress Completion</div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-mono-num text-2xl font-bold text-slate-900">
               {queueAnalytics.completionPct}%
@@ -422,11 +427,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Charts Row 1: Queue Status Breakdown & Observed Trend Distribution */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Donut Chart: Report Queue Execution Breakdown */}
+        {/* Donut Chart: Report Progress Execution Breakdown */}
         <div className="rounded-lg border border-slate-200 bg-white lg:col-span-6">
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900">
-              Report Queue Status &amp; Unable Reasons
+              Report Progress Status &amp; Unable Reasons
             </h2>
             <span className="font-mono-num text-xs text-slate-500">
               {queueAnalytics.total} reports
@@ -434,7 +439,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="flex flex-col items-center gap-6 p-5 sm:flex-row">
             <div className="relative h-36 w-36 shrink-0">
-              <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" role="img" aria-label="Report Queue Status Breakdown">
+              <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" role="img" aria-label="Report Progress Status Breakdown">
                 <circle
                   cx="60"
                   cy="60"
@@ -549,7 +554,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             })}
             {queueAnalytics.done === 0 && (
               <p className="border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-                Mark reports as Done and pick an observed trend in Report Queue to populate this chart.
+                Mark reports as Done and pick an observed trend in Report Progress to populate this chart.
               </p>
             )}
           </div>
@@ -558,11 +563,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Charts Row 2: Hourly Timeline & PIC Workload Comparison */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Stacked Column Chart: Hourly Shift Deadlines & Queue Completion */}
+        {/* Stacked Column Chart: Hourly Shift Deadlines & Progress */}
         <div className="rounded-lg border border-slate-200 bg-white lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900">
-              Hourly Shift Deadlines &amp; Queue Progress
+              Hourly Shift Deadlines &amp; Report Progress
             </h2>
             <span className="font-mono-num text-xs text-slate-500">
               Peak: {queueAnalytics.peakBucket.label} ({queueAnalytics.peakBucket.total} reports ·{' '}
@@ -771,7 +776,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="border-b border-slate-200 px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900">Capacity &amp; Utilization by Role</h2>
           </div>
-          <div className="overflow-x-auto">
+          <TopScrollContainer>
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -814,7 +819,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TopScrollContainer>
         </div>
       </div>
 
@@ -823,7 +828,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="border-b border-slate-200 px-4 py-3">
           <h2 className="text-sm font-semibold text-slate-900">Workload &amp; Queue Progress Per PIC</h2>
         </div>
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -909,7 +914,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               })}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
 
       {/* Warnings List */}
@@ -935,7 +940,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ))}
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -965,7 +970,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
     </div>
   );

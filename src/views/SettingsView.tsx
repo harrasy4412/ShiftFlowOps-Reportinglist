@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { Download, RotateCcw, Upload } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { DEFAULT_SETTINGS, SETTING_DESCRIPTIONS } from '../data/seedData';
 import { SystemSettings } from '../types/reporting';
 
@@ -120,7 +121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -208,7 +209,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
     </div>
   );

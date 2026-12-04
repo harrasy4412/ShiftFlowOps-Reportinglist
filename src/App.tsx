@@ -43,8 +43,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'daily-input', label: 'Daily Input & Roster', icon: CalendarClock },
       { id: 'final-list', label: 'Final Reporting List', icon: ClipboardList },
-      { id: 'report-queue', label: 'Report Queue', icon: ListChecks },
-      { id: 'outlook-mail', label: 'Outlook & Word', icon: Mail },
+      { id: 'report-queue', label: 'Report Progress', icon: ListChecks },
+      { id: 'outlook-mail', label: 'Compile and Sent', icon: Mail },
       { id: 'dashboard', label: 'Operational Dashboard', icon: BarChart3 },
       { id: 'pool-trace', label: 'Pool & Assignment Trace', icon: TableProperties },
     ],
@@ -175,8 +175,8 @@ export default function App() {
             [
               ['daily-input', 'Daily Input'],
               ['final-list', 'Final List'],
-              ['report-queue', 'Report Queue'],
-              ['outlook-mail', 'Outlook & Word'],
+              ['report-queue', 'Report Progress'],
+              ['outlook-mail', 'Compile and Sent'],
               ['dashboard', 'Dashboard'],
             ] as Array<[TabView, string]>
           ).map(([id, label]) => (

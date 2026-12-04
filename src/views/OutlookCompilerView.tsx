@@ -19,6 +19,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import {
   OUTLOOK_REPORT_TYPES,
   OUTLOOK_UNABLE_REASONS,
@@ -119,6 +120,25 @@ function resolveSiteEmailRule(
   return configs.find((c) => c.site.trim().toLowerCase() === sNorm) || null;
 }
 
+function inferDefaultSiteLanguage(site: string): EmailLanguage {
+  const lower = site.trim().toLowerCase();
+  if (lower.includes('hami') || lower.includes('china') || lower.includes('zijin')) {
+    return 'Chinese';
+  }
+  if (
+    lower.includes('pama') ||
+    lower.includes('freeport') ||
+    lower.includes('ptfi') ||
+    lower.includes('indonesia') ||
+    lower.includes('kpp') ||
+    lower.includes('mifa') ||
+    lower.includes('sebuku')
+  ) {
+    return 'Indonesia';
+  }
+  return 'English';
+}
+
 function escapeHtmlParagraphs(text: string): string {
   const escaped = text
     .replace(/&/g, '&amp;')
@@ -144,7 +164,8 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
 
   // === Outlook Composer State ===
   const initialDate = run?.shiftDate || getTodayIso();
-  const [selectedQueueId, setSelectedQueueId] = useState('');
+  const [selectedQueueIds, setSelectedQueueIds] = useState<string[]>([]);
+  const [queueSearch, setQueueSearch] = useState<string>('');
   const [reportType, setReportType] = useState<string>('Daily Report');
   const [siteName, setSiteName] = useState<string>('');
   const [sensorNum, setSensorNum] = useState<string>('');
@@ -245,6 +266,21 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
     });
   }, [run, queue]);
 
+  const filteredQueueSelectItems = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase();
+    if (!q) return queueSelectItems;
+    return queueSelectItems.filter(
+      ({ rep, personName, personCode, status }) =>
+        rep.id.toLowerCase().includes(q) ||
+        rep.site.toLowerCase().includes(q) ||
+        rep.radar.toLowerCase().includes(q) ||
+        rep.reportName.toLowerCase().includes(q) ||
+        personName.toLowerCase().includes(q) ||
+        personCode.toLowerCase().includes(q) ||
+        status.toLowerCase().includes(q)
+    );
+  }, [queueSelectItems, queueSearch]);
+
   // Initialize first site if empty
   useEffect(() => {
     if (!siteName && siteOptions.length > 0) {
@@ -320,7 +356,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
       setToAddress(rule.to);
       setCcAddress(rule.cc);
     } else {
-      setLanguage('English');
+      setLanguage(inferDefaultSiteLanguage(nextSite));
       setToAddress('');
       setCcAddress('');
     }
@@ -336,37 +372,101 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
     }
   };
 
-  const handleQueueQuickFill = (reportId: string) => {
-    setSelectedQueueId(reportId);
-    if (!reportId) return;
-    const item = queueSelectItems.find((x) => x.rep.id === reportId);
-    if (!item) return;
+  const applyQueueSelection = (nextIds: string[]) => {
+    setSelectedQueueIds(nextIds);
+    if (nextIds.length === 0) return;
 
-    const { rep, personName, unableReason: qReason } = item;
-    setSiteName(rep.site);
-    setSensorNum(rep.radar);
-    setReportType(mapReportNameToOutlookType(rep.reportName, rep.frequency));
+    const selectedSet = new Set(nextIds);
+    const selectedItems = queueSelectItems.filter((x) => selectedSet.has(x.rep.id));
+    if (selectedItems.length === 0) return;
+
+    const uniqueOrdered = (values: string[]): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of values) {
+        const trimmed = raw.trim();
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(trimmed);
+      }
+      return out;
+    };
+
+    const uniqueSites = uniqueOrdered(selectedItems.map((x) => x.rep.site));
+    const uniqueSensors = uniqueOrdered(selectedItems.map((x) => x.rep.radar));
+    const uniqueReportTypes = uniqueOrdered(
+      selectedItems.map((x) => mapReportNameToOutlookType(x.rep.reportName, x.rep.frequency))
+    );
+    const uniquePics = uniqueOrdered(selectedItems.map((x) => x.personName));
+
+    setSiteName(uniqueSites.join(', '));
+    setSensorNum(uniqueSensors.join(', '));
+    setReportType(uniqueReportTypes.join(', '));
+
     if (run?.shiftDate) {
       setPeriodIso(run.shiftDate);
       setPeriodText(formatIsoToPeriodText(run.shiftDate));
     }
-    if (personName) setPicName(personName);
-    if (qReason) {
-      setUnableReason(
-        qReason === 'Lost connection' ? 'Lost Connection' : qReason
-      );
+    if (uniquePics.length > 0) {
+      setPicName(uniquePics.join(', '));
+    }
+
+    const mappedReasons = uniqueOrdered(
+      selectedItems.map((x) =>
+        x.unableReason === 'Lost connection' ? 'Lost Connection' : x.unableReason
+      )
+    );
+    const allUnable = selectedItems.every(
+      (x) => x.status === 'Unable' || Boolean(x.unableReason.trim())
+    );
+    if (allUnable && mappedReasons.length > 0) {
+      setUnableReason(mappedReasons.join(', '));
+    } else if (selectedItems.length === 1 && mappedReasons.length === 1) {
+      setUnableReason(mappedReasons[0]);
     } else {
       setUnableReason('');
     }
 
-    const rule = resolveSiteEmailRule(emailConfigs, rep.site, rep.radar);
-    if (rule) {
-      setLanguage(rule.language);
-      setToAddress(rule.to);
-      setCcAddress(rule.cc);
+    const toTokens: string[] = [];
+    const ccTokens: string[] = [];
+    const languages = new Set<EmailLanguage>();
+
+    for (const item of selectedItems) {
+      const rule = resolveSiteEmailRule(emailConfigs, item.rep.site, item.rep.radar);
+      if (rule) {
+        languages.add(rule.language);
+        for (const addr of rule.to.split(/[;,]+/)) {
+          if (addr.trim()) toTokens.push(addr.trim());
+        }
+        for (const addr of rule.cc.split(/[;,]+/)) {
+          if (addr.trim()) ccTokens.push(addr.trim());
+        }
+      } else {
+        languages.add(inferDefaultSiteLanguage(item.rep.site));
+      }
     }
+
+    if (languages.has('Chinese')) {
+      setLanguage('Chinese');
+    } else if (languages.has('Indonesia')) {
+      setLanguage('Indonesia');
+    } else {
+      setLanguage('English');
+    }
+
+    setToAddress(uniqueOrdered(toTokens).join('; '));
+    setCcAddress(uniqueOrdered(ccTokens).join('; '));
     setManualOverrideEmail(false);
-    onNotify('info', `Loaded ${rep.id} (${rep.site} · ${rep.radar}) into Outlook composer.`);
+  };
+
+  const toggleQueueReport = (reportId: string) => {
+    const exists = selectedQueueIds.includes(reportId);
+    const nextIds = exists
+      ? selectedQueueIds.filter((id) => id !== reportId)
+      : [...selectedQueueIds, reportId];
+    applyQueueSelection(nextIds);
   };
 
   const handleAddPdfFiles = (fileList: FileList | File[]) => {
@@ -461,8 +561,8 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
         files: isUnableMode ? [] : attachedPdfs.map((a) => a.file),
       });
 
-      const safeSite = siteName.trim().replace(/[^a-z0-9-_]+/gi, '_');
-      const safeSensor = sensorNum.trim().replace(/[^a-z0-9-_]+/gi, '_');
+      const safeSite = siteName.trim().replace(/[^a-z0-9-_]+/gi, '_').slice(0, 40) || 'Site';
+      const safeSensor = sensorNum.trim().replace(/[^a-z0-9-_]+/gi, '_').slice(0, 40) || 'Sensor';
       const prefix = isUnableMode ? 'UNABLE_' : '';
       triggerFileDownload(blob, `${prefix}${safeSite}_${safeSensor}_${periodIso || 'report'}.eml`);
 
@@ -494,16 +594,21 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
   };
 
   const handleMarkQueueSent = () => {
-    if (!selectedQueueId || !onUpdateQueueEntry) return;
+    if (selectedQueueIds.length === 0 || !onUpdateQueueEntry) return;
     const now = new Date();
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
     ).padStart(2, '0')}`;
-    onUpdateQueueEntry(selectedQueueId, {
-      sentTime: hhmm,
-      ...(isUnableMode ? { status: 'Unable' } : { status: 'Done', done: true }),
-    });
-    onNotify('success', `Marked ${selectedQueueId} Sent Time at ${hhmm}.`);
+    for (const reportId of selectedQueueIds) {
+      onUpdateQueueEntry(reportId, {
+        sentTime: hhmm,
+        ...(isUnableMode ? { status: 'Unable' } : { status: 'Done', done: true }),
+      });
+    }
+    onNotify(
+      'success',
+      `Marked ${selectedQueueIds.length} report(s) Sent Time at ${hhmm} in Report Progress.`
+    );
   };
 
   const mailtoHref = useMemo(
@@ -616,19 +721,10 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
     for (const s of siteOptions) {
       if (!existingSites.has(s.toLowerCase())) {
         existingSites.add(s.toLowerCase());
-        const lower = s.toLowerCase();
-        const isIndo =
-          lower.includes('pama') ||
-          lower.includes('freeport') ||
-          lower.includes('ptfi') ||
-          lower.includes('indonesia') ||
-          lower.includes('kpp') ||
-          lower.includes('mifa') ||
-          lower.includes('sebuku');
         additions.push({
           site: s,
           sensor: '',
-          language: isIndo ? 'Indonesia' : 'English',
+          language: inferDefaultSiteLanguage(s),
           to: '',
           cc: '',
         });
@@ -669,10 +765,10 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
       <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-            Outlook Mail &amp; Word Compiler
+            Compile and Sent
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Generate Outlook report drafts with PDF filename validation, Unable notifications, or compile multiple .docx files into a single Word report.
+            Select single or multiple reports from Report Progress to send via Outlook with PDF validation, bilingual templates, or compile .docx files.
           </p>
         </div>
 
@@ -708,44 +804,134 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           {/* Left Column: Composer Form + PDF Validation */}
           <div className="space-y-5 xl:col-span-7">
-            {/* Quick Fill from Queue */}
+            {/* Multi-Select Reports from Active Report Progress */}
             {queueSelectItems.length > 0 && (
-              <section className="rounded-md border border-slate-200 bg-white p-4">
+              <section className="rounded-md border border-slate-200 bg-white p-4 space-y-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-xs font-semibold text-slate-900">
-                      Quick-Fill from Active Report Queue ({run?.shiftTitle} · {run?.shiftDate})
+                      Select Reports from Current Shift ({run?.shiftTitle} · {run?.shiftDate})
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Pick a scheduled report to populate Site, Sensor, Period, PIC, and Unable reason automatically.
+                      Check one or multiple reports to send together — Site, Radar, Report Type, PIC, Recipients, and Language update automatically.
                     </p>
                   </div>
-                  {selectedQueueId && onUpdateQueueEntry && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedQueueIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applyQueueSelection([])}
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Clear ({selectedQueueIds.length})
+                      </button>
+                    )}
+                    {selectedQueueIds.length > 0 && onUpdateQueueEntry && (
+                      <button
+                        type="button"
+                        onClick={handleMarkQueueSent}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Mark Sent ({selectedQueueIds.length}) in Progress
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="search"
+                    value={queueSearch}
+                    onChange={(e) => setQueueSearch(e.target.value)}
+                    placeholder="Filter reports by ID, site, radar, PIC, or status..."
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+                  />
+                  {filteredQueueSelectItems.length > 0 && (
                     <button
                       type="button"
-                      onClick={handleMarkQueueSent}
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      onClick={() => {
+                        const visibleIds = filteredQueueSelectItems.map((x) => x.rep.id);
+                        const allSelected = visibleIds.every((id) =>
+                          selectedQueueIds.includes(id)
+                        );
+                        if (allSelected) {
+                          const visibleSet = new Set(visibleIds);
+                          applyQueueSelection(
+                            selectedQueueIds.filter((id) => !visibleSet.has(id))
+                          );
+                        } else {
+                          const merged = Array.from(
+                            new Set([...selectedQueueIds, ...visibleIds])
+                          );
+                          applyQueueSelection(merged);
+                        }
+                      }}
+                      className="whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Sent in Queue
+                      Toggle Visible ({filteredQueueSelectItems.length})
                     </button>
                   )}
                 </div>
 
-                <div className="mt-3">
-                  <select
-                    value={selectedQueueId}
-                    onChange={(e) => handleQueueQuickFill(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#0F4C81] focus:outline-none"
-                  >
-                    <option value="">-- Select a report from current shift queue (optional) --</option>
-                    {queueSelectItems.map(({ rep, personName, personCode, status }) => (
-                      <option key={rep.id} value={rep.id}>
-                        {rep.id} | {rep.site} · {rep.radar} | {minToText(rep.deadlineMin)} |{' '}
-                        {personName ? `${personName} (${personCode})` : 'Unassigned'} [{status}]
-                      </option>
-                    ))}
-                  </select>
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-md border border-slate-200 bg-slate-50/40">
+                  {filteredQueueSelectItems.map(
+                    ({ rep, personName, personCode, status }) => {
+                      const checked = selectedQueueIds.includes(rep.id);
+                      return (
+                        <label
+                          key={rep.id}
+                          className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs transition-colors ${
+                            checked ? 'bg-sky-50/80' : 'hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleQueueReport(rep.id)}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
+                            />
+                            <span className="font-mono-num font-semibold text-slate-900 shrink-0">
+                              {rep.id}
+                            </span>
+                            <span className="truncate font-medium text-slate-800">
+                              {rep.site} · {rep.radar}
+                            </span>
+                            <span className="hidden sm:inline truncate text-[11px] text-slate-500">
+                              ({rep.reportName})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                            <span className="font-mono-num text-slate-500">
+                              {minToText(rep.deadlineMin)}
+                            </span>
+                            <span className="text-slate-600">
+                              {personName ? `${personName} (${personCode})` : 'Unassigned'}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                status === 'Done'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : status === 'Unable'
+                                  ? 'bg-red-50 text-red-700 border border-red-200'
+                                  : status === 'In Progress'
+                                  ? 'bg-sky-50 text-[#0F4C81] border border-sky-200'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {status}
+                            </span>
+                          </div>
+                        </label>
+                      );
+                    }
+                  )}
+                  {filteredQueueSelectItems.length === 0 && (
+                    <div className="px-3 py-4 text-center text-xs text-slate-500">
+                      No matching reports in current shift.
+                    </div>
+                  )}
                 </div>
               </section>
             )}
@@ -772,25 +958,32 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Report Type <span className="text-red-600">*</span>
                   </label>
-                  <select
+                  <input
+                    list="outlook-report-type-options"
                     value={reportType}
                     onChange={(e) => setReportType(e.target.value)}
+                    placeholder="Select or type Report Type"
                     className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
-                  >
+                  />
+                  <datalist id="outlook-report-type-options">
                     {OUTLOOK_REPORT_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
+                      <option key={t} value={t} />
                     ))}
-                  </select>
+                  </datalist>
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Email Language <span className="text-red-600">*</span>
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['English', 'Indonesia'] as EmailLanguage[]).map((lang) => (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['English', 'English'],
+                        ['Indonesia', 'Indonesia'],
+                        ['Chinese', 'China (Bilingual)'],
+                      ] as Array<[EmailLanguage, string]>
+                    ).map(([lang, label]) => (
                       <button
                         key={lang}
                         type="button"
@@ -798,14 +991,14 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                           setLanguage(lang);
                           setManualOverrideEmail(false);
                         }}
-                        className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 py-2 text-[11px] font-medium transition-colors ${
                           language === lang
                             ? 'border-[#0F4C81] bg-[#0F4C81]/10 text-[#0F4C81] font-semibold'
                             : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        <Globe className="h-3.5 w-3.5" />
-                        {lang}
+                        <Globe className="h-3 w-3 shrink-0" />
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
@@ -913,6 +1106,12 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                         Unable: {r}
                       </option>
                     ))}
+                    {unableReason &&
+                      !OUTLOOK_UNABLE_REASONS.includes(
+                        unableReason as (typeof OUTLOOK_UNABLE_REASONS)[number]
+                      ) && (
+                        <option value={unableReason}>Unable: {unableReason}</option>
+                      )}
                   </select>
                 </div>
 
@@ -1283,7 +1482,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
               </div>
 
               {wordQueue.length > 0 && (
-                <div className="overflow-x-auto rounded-md border border-slate-200">
+                <TopScrollContainer className="overflow-hidden rounded-md border border-slate-200">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                       <tr>
@@ -1344,7 +1543,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TopScrollContainer>
               )}
             </section>
           </div>
@@ -1431,7 +1630,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                   Site Language &amp; Recipient Rules
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Equivalent to the workbook &ldquo;Sensor Data&rdquo; sheet: auto-sets Email Language (English / Indonesia), To, and CC when choosing a Site or Sensor.
+                  Equivalent to the workbook &ldquo;Sensor Data&rdquo; sheet: auto-sets Email Language (English / Indonesia / China Bilingual), To, and CC when choosing a Site or Sensor.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1481,6 +1680,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
               >
                 <option value="English">English</option>
                 <option value="Indonesia">Indonesia</option>
+                <option value="Chinese">China (Bilingual)</option>
               </select>
               <input
                 type="text"
@@ -1505,7 +1705,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
               </button>
             </div>
 
-            <div className="overflow-x-auto rounded-md border border-slate-200">
+            <TopScrollContainer className="overflow-hidden rounded-md border border-slate-200">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                   <tr>
@@ -1554,11 +1754,14 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                             className={`w-full rounded border px-2 py-1 text-xs font-medium ${
                               rule.language === 'Indonesia'
                                 ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                : rule.language === 'Chinese'
+                                ? 'border-amber-300 bg-amber-50 text-amber-900'
                                 : 'border-slate-200 bg-white text-slate-800'
                             }`}
                           >
                             <option value="English">English</option>
                             <option value="Indonesia">Indonesia</option>
+                            <option value="Chinese">China (Bilingual)</option>
                           </select>
                         </td>
                         <td className="px-3 py-1.5">
@@ -1598,7 +1801,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                   })}
                 </tbody>
               </table>
-            </div>
+            </TopScrollContainer>
           </section>
         </div>
       )}

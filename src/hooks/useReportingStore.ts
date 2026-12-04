@@ -26,6 +26,7 @@ import {
   ShiftSelection,
   SiteEmailConfig,
   SystemSettings,
+  normalizeObservedTrends,
 } from '../types/reporting';
 
 const STORAGE_KEY = 'shiftflow_ops_workspace_v23';
@@ -63,6 +64,26 @@ function isIndonesianSite(site: string): boolean {
   );
 }
 
+function isChineseSite(site: string): boolean {
+  const s = site.toLowerCase();
+  return s.includes('hami') || s.includes('china') || s.includes('zijin');
+}
+
+function resolveDefaultSiteLanguage(site: string): SiteEmailConfig['language'] {
+  if (isChineseSite(site)) return 'Chinese';
+  if (isIndonesianSite(site)) return 'Indonesia';
+  return 'English';
+}
+
+function upgradeUntouchedEmailDefaults(configs: SiteEmailConfig[]): SiteEmailConfig[] {
+  return configs.map((c) => {
+    if (isChineseSite(c.site) && c.language === 'English' && !c.to.trim() && !c.cc.trim()) {
+      return { ...c, language: 'Chinese' };
+    }
+    return c;
+  });
+}
+
 function buildDefaultEmailConfigs(master: MasterReport[]): SiteEmailConfig[] {
   const seen = new Set<string>();
   const configs: SiteEmailConfig[] = [];
@@ -75,7 +96,7 @@ function buildDefaultEmailConfigs(master: MasterReport[]): SiteEmailConfig[] {
     configs.push({
       site,
       sensor: '',
-      language: isIndonesianSite(site) ? 'Indonesia' : 'English',
+      language: resolveDefaultSiteLanguage(site),
       to: '',
       cc: '',
     });
@@ -118,7 +139,7 @@ function loadInitialState(): PersistedWorkspace {
           runsByShift: parsed.runsByShift || {},
           emailConfigs:
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
-              ? parsed.emailConfigs
+              ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
               : buildDefaultEmailConfigs(parsed.master),
         };
       }
@@ -446,18 +467,29 @@ export function useReportingStore() {
           startTime: '',
           endTime: '',
           done: false,
-          observedTrend: '',
+          observedTrend: [],
           unableReason: '',
           sentTime: '',
         };
+        const normalizedExistingTrends = normalizeObservedTrends(existing.observedTrend);
+        const normalizedPatchTrends =
+          patch.observedTrend !== undefined
+            ? normalizeObservedTrends(patch.observedTrend)
+            : normalizedExistingTrends;
+
         const merged: ReportQueueEntry = {
           ...existing,
           ...patch,
           reportId,
+          observedTrend: normalizedPatchTrends,
           updatedAt: new Date().toISOString(),
         };
 
-        if (patch.observedTrend !== undefined && patch.observedTrend !== '' && patch.status === undefined) {
+        if (
+          patch.observedTrend !== undefined &&
+          normalizedPatchTrends.length > 0 &&
+          patch.status === undefined
+        ) {
           merged.status = 'Done';
           merged.done = true;
           merged.unableReason = '';
@@ -468,14 +500,14 @@ export function useReportingStore() {
         ) {
           merged.status = 'Unable';
           merged.done = false;
-          merged.observedTrend = '';
+          merged.observedTrend = [];
         } else if (patch.done !== undefined && patch.status === undefined) {
           if (patch.done) {
             merged.status = 'Done';
             merged.unableReason = '';
           } else {
             merged.status = merged.startTime.trim() ? 'In Progress' : 'Not Started';
-            merged.observedTrend = '';
+            merged.observedTrend = [];
           }
         } else if (patch.status !== undefined) {
           const st: QueueWorkStatus = patch.status;
@@ -483,9 +515,9 @@ export function useReportingStore() {
           if (st === 'Done') {
             merged.unableReason = '';
           } else if (st === 'Unable') {
-            merged.observedTrend = '';
+            merged.observedTrend = [];
           } else {
-            merged.observedTrend = '';
+            merged.observedTrend = [];
             merged.unableReason = '';
           }
         } else if (
@@ -521,7 +553,7 @@ export function useReportingStore() {
       delete nextQueues[shiftKey];
       return { ...prev, queueByShift: nextQueues };
     });
-    notify('info', `Reset Report Queue timestamps and statuses for ${state.lastRun.shiftTitle}.`);
+    notify('info', `Reset Report Progress timestamps and statuses for ${state.lastRun.shiftTitle}.`);
   }, [state.lastRun, notify]);
 
   const syncQueueToHistory = useCallback(() => {
@@ -544,17 +576,23 @@ export function useReportingStore() {
       return;
     }
 
-    const trendToScore = (trend: ReportQueueEntry['observedTrend']): 1 | 2 | 3 | 4 => {
-      if (trend === 'Failure Pattern' || trend === 'Slip Pattern') return 4;
-      if (
-        trend === 'Progressive' ||
-        trend === 'Rapid Movement' ||
-        trend === 'Material Detachment'
-      ) {
-        return 3;
+    const trendToScore = (trends: ReportQueueEntry['observedTrend']): 1 | 2 | 3 | 4 => {
+      let maxScore: 1 | 2 | 3 | 4 = 1;
+      for (const trend of normalizeObservedTrends(trends)) {
+        if (trend === 'Failure Pattern' || trend === 'Slip Pattern') {
+          return 4;
+        }
+        if (
+          trend === 'Progressive' ||
+          trend === 'Rapid Movement' ||
+          trend === 'Material Detachment'
+        ) {
+          maxScore = Math.max(maxScore, 3) as 1 | 2 | 3 | 4;
+        } else if (trend === 'Linear' || trend === 'Regressive') {
+          maxScore = Math.max(maxScore, 2) as 1 | 2 | 3 | 4;
+        }
       }
-      if (trend === 'Linear' || trend === 'Regressive') return 2;
-      return 1;
+      return maxScore;
     };
 
     let addedCount = 0;
@@ -569,10 +607,11 @@ export function useReportingStore() {
         const isUnable = q.status === 'Unable';
         const uid = `Q-${run.shiftDate}-${effectiveShift}-${rep.id}`;
         const existingIdx = nextHistory.findIndex((h) => h.uid === uid);
+        const trends = normalizeObservedTrends(q.observedTrend);
         const detailRemark = isUnable
           ? `Unable (${q.unableReason || 'Unspecified'})`
-          : q.observedTrend
-          ? `${q.observedTrend}${rep.reportName ? ` · ${rep.reportName}` : ''}`
+          : trends.length > 0
+          ? `${trends.join(', ')}${rep.reportName ? ` · ${rep.reportName}` : ''}`
           : rep.reportName || rep.remark || '';
 
         const entry: HistoryEntry = {
@@ -588,7 +627,7 @@ export function useReportingStore() {
           emailSent: q.sentTime || '',
           reportType: rep.frequency,
           status: isUnable ? 'Unable' : 'Done',
-          eventTrend: isUnable ? 1 : trendToScore(q.observedTrend),
+          eventTrend: isUnable ? 1 : trendToScore(trends),
           connection: q.unableReason === 'Link Down' || q.unableReason === 'Lost connection' ? 'Poor' : 'Good',
           difficulty: isUnable ? 2 : 1,
           remark: detailRemark,

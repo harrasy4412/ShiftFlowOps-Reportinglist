@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { DEFAULT_MATRIX_SETTINGS } from '../data/seedData';
 import { MatrixSettings, MatrixSummary, SystemSettings } from '../types/reporting';
 
@@ -196,33 +197,35 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
         {/* Capacity Scale & Category Scores */}
         <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-4">
           <h2 className="text-xs font-semibold text-slate-900">Capacity Scale Preview</h2>
-          <table className="mt-3 w-full border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-500">
-                <th className="py-1.5 text-left font-medium">Role Type</th>
-                <th className="py-1.5 text-right font-medium">Base</th>
-                <th className="py-1.5 text-right font-medium">Scaled</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-mono-num">
-              {(
-                [
-                  ['SHIFT', settings.SHIFT_MAX_LOAD],
-                  ['OD', settings.OD_MAX_LOAD],
-                  ['HYBRID', settings.HYBRID_MAX_LOAD],
-                  ['MIDDAY', settings.MIDDAY_MAX_LOAD],
-                ] as const
-              ).map(([role, base]) => (
-                <tr key={role}>
-                  <td className="py-1.5 font-sans font-medium text-slate-800">{role}</td>
-                  <td className="py-1.5 text-right text-slate-600">{base.toFixed(2)}</td>
-                  <td className="py-1.5 text-right font-semibold text-[#0F4C81]">
-                    {(base * matrixSummary.loadScaleApplied).toFixed(2)}
-                  </td>
+          <TopScrollContainer className="mt-3">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-1.5 text-left font-medium">Role Type</th>
+                  <th className="py-1.5 text-right font-medium">Base</th>
+                  <th className="py-1.5 text-right font-medium">Scaled</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono-num">
+                {(
+                  [
+                    ['SHIFT', settings.SHIFT_MAX_LOAD],
+                    ['OD', settings.OD_MAX_LOAD],
+                    ['HYBRID', settings.HYBRID_MAX_LOAD],
+                    ['MIDDAY', settings.MIDDAY_MAX_LOAD],
+                  ] as const
+                ).map(([role, base]) => (
+                  <tr key={role}>
+                    <td className="py-1.5 font-sans font-medium text-slate-800">{role}</td>
+                    <td className="py-1.5 text-right text-slate-600">{base.toFixed(2)}</td>
+                    <td className="py-1.5 text-right font-semibold text-[#0F4C81]">
+                      {(base * matrixSummary.loadScaleApplied).toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TopScrollContainer>
           <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
             <div className="flex justify-between">
               <span>Load scale (raw):</span>
@@ -395,7 +398,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -488,7 +491,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
               ))}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
     </div>
   );

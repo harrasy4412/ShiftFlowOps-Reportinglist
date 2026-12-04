@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FileUp, Plus, Trash2 } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { TsvImportModal } from '../components/TsvImportModal';
 import { parseMasterReportTsv } from '../engine/tsvImporter';
 import { FrequencyType, MasterReport } from '../types/reporting';
@@ -309,7 +310,7 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
       </div>
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -488,7 +489,7 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
               })}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
 
       <TsvImportModal

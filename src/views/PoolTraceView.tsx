@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Play } from 'lucide-react';
 import { StatusLabel } from '../components/StatusText';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { formatDisplayDate, minToText } from '../engine/timeUtils';
 import { GeneratedRun } from '../types/reporting';
 
@@ -73,7 +74,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
 
       {subTab === 'pool' ? (
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <div className="overflow-x-auto">
+          <TopScrollContainer>
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -110,7 +111,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
                 ))}
               </tbody>
             </table>
-          </div>
+          </TopScrollContainer>
         </div>
       ) : (
         <div className="space-y-6">
@@ -120,7 +121,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
                 Intermediate Assignment Table (Sorted by Deadline)
               </h2>
             </div>
-            <div className="overflow-x-auto">
+            <TopScrollContainer>
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -166,7 +167,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
                   })}
                 </tbody>
               </table>
-            </div>
+            </TopScrollContainer>
           </div>
 
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -175,7 +176,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
                 Positions on Duty Snapshot
               </h2>
             </div>
-            <div className="overflow-x-auto">
+            <TopScrollContainer>
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -213,7 +214,7 @@ export const PoolTraceView: React.FC<PoolTraceViewProps> = ({ run, onGenerate })
                   })}
                 </tbody>
               </table>
-            </div>
+            </TopScrollContainer>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, Clock, History, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, ChevronDown, Clock, History, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { durationMinutes, formatDisplayDate, minToText, parseTimeToMinutes } from '../engine/timeUtils';
 import {
   GeneratedRun,
@@ -9,6 +10,7 @@ import {
   ReportQueueEntry,
   UNABLE_REASON_OPTIONS,
   UnableReasonType,
+  normalizeObservedTrends,
 } from '../types/reporting';
 
 interface ReportQueueViewProps {
@@ -43,24 +45,196 @@ function getStatusSelectClass(status: QueueWorkStatus): string {
   return 'border-slate-300 bg-white text-slate-700 font-medium';
 }
 
-function getTrendSelectClass(trend: ObservedTrendType | ''): string {
-  if (!trend) return 'border-slate-200 bg-white text-slate-600';
+function getTrendSelectClass(trends: ObservedTrendType[]): string {
+  if (trends.length === 0) return 'border-slate-200 bg-white text-slate-600';
+  if (
+    trends.some(
+      (trend) =>
+        trend === 'Failure Pattern' ||
+        trend === 'Slip Pattern' ||
+        trend === 'Rapid Movement' ||
+        trend === 'Material Detachment'
+    )
+  ) {
+    return 'border-red-300 bg-red-50/60 text-red-900 font-semibold';
+  }
+  if (trends.includes('Progressive')) {
+    return 'border-amber-300 bg-amber-50/70 text-amber-900 font-semibold';
+  }
+  if (trends.includes('Linear') || trends.includes('Regressive')) {
+    return 'border-sky-300 bg-sky-50/70 text-[#0F4C81] font-medium';
+  }
+  return 'border-emerald-300 bg-emerald-50/60 text-emerald-900 font-medium';
+}
+
+function getTrendDotColor(trend: ObservedTrendType): string {
   if (
     trend === 'Failure Pattern' ||
     trend === 'Slip Pattern' ||
     trend === 'Rapid Movement' ||
     trend === 'Material Detachment'
   ) {
-    return 'border-red-300 bg-red-50/60 text-red-900 font-semibold';
+    return 'bg-red-600';
   }
-  if (trend === 'Progressive') {
-    return 'border-amber-300 bg-amber-50/70 text-amber-900 font-semibold';
-  }
-  if (trend === 'Linear' || trend === 'Regressive') {
-    return 'border-sky-300 bg-sky-50/70 text-[#0F4C81] font-medium';
-  }
-  return 'border-emerald-300 bg-emerald-50/60 text-emerald-900 font-medium';
+  if (trend === 'Progressive') return 'bg-amber-500';
+  if (trend === 'Linear' || trend === 'Regressive') return 'bg-[#0F4C81]';
+  return 'bg-emerald-600';
 }
+
+interface ObservedTrendPickerProps {
+  reportId: string;
+  selected: ObservedTrendType[];
+  disabled: boolean;
+  onChange: (next: ObservedTrendType[]) => void;
+}
+
+const ObservedTrendPicker: React.FC<ObservedTrendPickerProps> = ({
+  reportId,
+  selected,
+  disabled,
+  onChange,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number }>({
+    top: 0,
+    left: 0,
+    width: 224,
+  });
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        btnRef.current &&
+        !btnRef.current.contains(target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const handleViewportChange = () => setOpen(false);
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [open]);
+
+  const toggleOpen = () => {
+    if (disabled) return;
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const menuHeight = 290;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top =
+        spaceBelow < menuHeight && rect.top > menuHeight
+          ? Math.max(8, rect.top - menuHeight - 4)
+          : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4);
+      const width = Math.max(220, rect.width);
+      const left = Math.min(rect.left, window.innerWidth - width - 12);
+      setCoords({ top, left, width });
+    }
+    setOpen((prev) => !prev);
+  };
+
+  const toggleOption = (option: ObservedTrendType) => {
+    if (selected.includes(option)) {
+      onChange(selected.filter((item) => item !== option));
+    } else {
+      onChange([...selected, option]);
+    }
+  };
+
+  const summaryLabel =
+    selected.length === 0
+      ? '-- Select Trends --'
+      : selected.length === 1
+      ? selected[0]
+      : `${selected[0]} (+${selected.length - 1})`;
+
+  return (
+    <div className="w-[192px]">
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={toggleOpen}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Observed trend for ${reportId}`}
+        title={selected.length > 0 ? selected.join(', ') : 'Select one or more observed trends'}
+        className={`flex w-full items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${getTrendSelectClass(
+          selected
+        )}`}
+      >
+        <span className="truncate">{summaryLabel}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+      </button>
+
+      {selected.length > 1 && (
+        <div className="mt-1 whitespace-normal text-[11px] leading-tight text-slate-600">
+          {selected.join(', ')}
+        </div>
+      )}
+
+      {open && !disabled && (
+        <div
+          ref={menuRef}
+          style={{ top: coords.top, left: coords.left, width: coords.width }}
+          className="fixed z-50 rounded-md border border-slate-200 bg-white shadow-lg"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] font-semibold text-slate-600">
+            <span>Observed Trends ({selected.length})</span>
+            {selected.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="font-medium text-[#0F4C81] hover:underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
+            {OBSERVED_TREND_OPTIONS.map((opt) => {
+              const checked = selected.includes(opt);
+              return (
+                <label
+                  key={opt}
+                  className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs transition-colors ${
+                    checked ? 'bg-slate-100 font-semibold text-slate-900' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleOption(opt)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
+                  />
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${getTrendDotColor(opt)}`} />
+                  <span className="truncate">{opt}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 function formatDurationLabel(startTime: string, endTime: string): string | null {
   if (!startTime || !endTime) return null;
@@ -134,17 +308,23 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
     return run.reports.map((report) => {
       const asg = run.assignments[report.id];
       const person = asg?.personCode ? personByCode.get(asg.personCode) || null : null;
-      const entry: ReportQueueEntry = queue[report.id] || {
-        reportId: report.id,
-        status: 'Not Started',
-        shiftOverride: '',
-        startTime: '',
-        endTime: '',
-        done: false,
-        observedTrend: '',
-        unableReason: '',
-        sentTime: '',
-      };
+      const rawEntry = queue[report.id];
+      const entry: ReportQueueEntry = rawEntry
+        ? {
+            ...rawEntry,
+            observedTrend: normalizeObservedTrends(rawEntry.observedTrend),
+          }
+        : {
+            reportId: report.id,
+            status: 'Not Started',
+            shiftOverride: '',
+            startTime: '',
+            endTime: '',
+            done: false,
+            observedTrend: [],
+            unableReason: '',
+            sentTime: '',
+          };
       return { report, asg, person, entry };
     });
   }, [run, queue]);
@@ -220,7 +400,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
           report.radar.toLowerCase().includes(q) ||
           report.frequency.toLowerCase().includes(q) ||
           report.reportName.toLowerCase().includes(q) ||
-          (entry.observedTrend || '').toLowerCase().includes(q) ||
+          entry.observedTrend.join(', ').toLowerCase().includes(q) ||
           (entry.unableReason || '').toLowerCase().includes(q) ||
           picName.includes(q) ||
           picCode.includes(q)
@@ -255,7 +435,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
   if (!run) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
-        <h2 className="text-lg font-semibold text-slate-900">Report Queue Empty</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Report Progress Empty</h2>
         <p className="mt-2 text-sm text-slate-600">
           Select a date &amp; shift or generate a reporting list so PICs can track execution status, observed trends, unable reasons, and timestamps.
         </p>
@@ -304,7 +484,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
       <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Report Queue ({run.shiftTitle})
+            Report Progress ({run.shiftTitle})
           </h1>
           <p className="mt-1 text-xs text-slate-600">
             <span className="font-mono-num">{formatDisplayDate(run.shiftDate)}</span>
@@ -330,7 +510,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
             className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset Queue
+            Reset Progress
           </button>
           <button
             type="button"
@@ -348,7 +528,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-slate-500" />
-            <span className="text-xs font-semibold text-slate-700">Queue Date &amp; Shift</span>
+            <span className="text-xs font-semibold text-slate-700">Progress Date &amp; Shift</span>
           </div>
 
           <input
@@ -488,7 +668,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as QueueSort)}
-            aria-label="Sort report queue"
+            aria-label="Sort report progress"
             className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#0F4C81] focus:outline-none"
           >
             <option value="DEADLINE">Sort: Deadline</option>
@@ -509,7 +689,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
 
       {/* Report Queue Grid */}
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -687,26 +867,16 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
                       </label>
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
-                      <select
-                        value={entry.observedTrend || ''}
-                        onChange={(e) =>
+                      <ObservedTrendPicker
+                        reportId={report.id}
+                        selected={entry.observedTrend}
+                        disabled={entry.status === 'Unable'}
+                        onChange={(nextTrends) =>
                           onUpdateEntry(report.id, {
-                            observedTrend: e.target.value as ObservedTrendType | '',
+                            observedTrend: nextTrends,
                           })
                         }
-                        disabled={entry.status === 'Unable'}
-                        aria-label={`Observed trend for ${report.id}`}
-                        className={`w-[162px] rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${getTrendSelectClass(
-                          entry.observedTrend || ''
-                        )}`}
-                      >
-                        <option value="">-- Select Trend --</option>
-                        {OBSERVED_TREND_OPTIONS.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
                       <select
@@ -777,7 +947,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
               )}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { resolveInputShiftAndDate } from '../engine/scheduler';
 import {
   detectShiftAt,
@@ -303,7 +304,7 @@ export const DailyInputView: React.FC<DailyInputViewProps> = ({
             />
           </div>
 
-          <div className="overflow-x-auto">
+          <TopScrollContainer>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -367,7 +368,7 @@ export const DailyInputView: React.FC<DailyInputViewProps> = ({
                 )}
               </tbody>
             </table>
-          </div>
+          </TopScrollContainer>
         </div>
       </div>
     </div>

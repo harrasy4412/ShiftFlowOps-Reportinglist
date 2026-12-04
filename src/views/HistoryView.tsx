@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileUp, Plus, Trash2 } from 'lucide-react';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { TsvImportModal } from '../components/TsvImportModal';
 import { computeHistoryRowScores } from '../engine/matrix';
 import { parseHistoryTsv } from '../engine/tsvImporter';
@@ -302,7 +303,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       </div>
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -419,7 +420,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               )}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
 
         {totalPages > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">

@@ -13,7 +13,7 @@ export const OUTLOOK_UNABLE_REASONS = [
   'No Live Wall Folder',
 ] as const;
 
-export type EmailLanguage = 'English' | 'Indonesia';
+export type EmailLanguage = 'English' | 'Indonesia' | 'Chinese';
 
 const ENG_MONTHS = [
   'January',
@@ -46,15 +46,65 @@ const IND_MONTHS = [
 ];
 
 export function translateReportType(rpt: string): string {
+  const parts = rpt
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length > 1) {
+    return parts.map((p) => translateReportType(p)).join(', ');
+  }
   switch (rpt.trim()) {
     case 'Daily Report':
       return 'Laporan Harian';
     case 'Weekly Report':
       return 'Laporan Mingguan';
+    case 'Weekly Summary Report':
+      return 'Laporan Ringkasan Mingguan';
     case 'DQP Assessment':
       return 'Penilaian DQP';
+    case '12-Hourly Report':
+      return 'Laporan 12-Jam';
     default:
       return rpt;
+  }
+}
+
+export function translateReportTypeZh(rpt: string): string {
+  const parts = rpt
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length > 1) {
+    return parts.map((p) => translateReportTypeZh(p)).join('及');
+  }
+  switch (rpt.trim()) {
+    case 'Daily Report':
+      return '每日报告';
+    case 'Weekly Report':
+      return '每周报告';
+    case 'Weekly Summary Report':
+      return '每周汇总报告';
+    case 'DQP Assessment':
+      return 'DQP评估报告';
+    case '12-Hourly Report':
+      return '12小时报告';
+    default:
+      return rpt;
+  }
+}
+
+export function translateUnableReasonZh(reason: string): string {
+  switch (reason.trim()) {
+    case 'Link Down':
+      return '链路中断 (Link Down)';
+    case 'Lost Connection':
+      return '连接丢失 (Lost Connection)';
+    case 'Insufficient Data':
+      return '数据不足 (Insufficient Data)';
+    case 'No Live Wall Folder':
+      return '无实时监测文件夹 (No Live Wall Folder)';
+    default:
+      return reason;
   }
 }
 
@@ -75,6 +125,22 @@ export function formatIsoToPeriodText(isoDate: string): string {
   const day = m[3];
   if (monthIdx < 0 || monthIdx > 11) return isoDate;
   return `${day} ${ENG_MONTHS[monthIdx]} ${year}`;
+}
+
+export function formatPeriodToChinese(periodStr: string): string {
+  const iso = parsePeriodDate(periodStr);
+  if (!iso) return periodStr;
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return periodStr;
+  return `${m[1]} 年${parseInt(m[2], 10)}月${parseInt(m[3], 10)}日`;
+}
+
+export function formatPeriodDdmmyyyy(periodStr: string): string {
+  const iso = parsePeriodDate(periodStr);
+  if (!iso) return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  return `${m[3]}${m[2]}${m[1]}`;
 }
 
 export function extractDateFromFileName(fileName: string): string | null {
@@ -144,12 +210,19 @@ export function validateAttachmentFileName(
   const periodDateISO = parsePeriodDate(periodString);
   const fileDateISO = extractDateFromFileName(fileName);
 
-  const siteMatch = siteName.trim()
-    ? lower.includes(siteName.trim().toLowerCase())
-    : false;
-  const reportMatch = reportKeyword
-    ? lower.includes(reportKeyword.toLowerCase())
-    : false;
+  const siteTokens = siteName
+    .split(/[,;&]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const reportTokens = reportKeyword
+    .split(/[,;&]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  const siteMatch =
+    siteTokens.length > 0 ? siteTokens.some((tok) => lower.includes(tok)) : false;
+  const reportMatch =
+    reportTokens.length > 0 ? reportTokens.some((tok) => lower.includes(tok)) : false;
   const dateMatch =
     periodDateISO !== null && fileDateISO !== null && fileDateISO === periodDateISO;
 
@@ -182,8 +255,48 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
 } {
   const { siteName, sensorNum, reportType, period, picName, reason, language } = input;
   const isIndo = language === 'Indonesia';
+  const isChinese = language === 'Chinese';
 
   if (reason.trim()) {
+    if (isChinese) {
+      const zhType = translateReportTypeZh(reportType);
+      const zhPeriod = formatPeriodToChinese(period);
+      const zhReason = translateUnableReasonZh(reason);
+      const ddmmyyyy = formatPeriodDdmmyyyy(period);
+      const subject = `${
+        ddmmyyyy ? `${ddmmyyyy}_` : ''
+      }无法生成 ${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+
+      const textBody = [
+        '尊敬的客户，您好！',
+        '',
+        `谨此通知，由于${zhReason}，我们无法生成 ${sensorNum} - ${siteName} ${zhPeriod}的${zhType}。由此带来的不便，敬请谅解，谢谢。`,
+        '',
+        'Dear Customer,',
+        '',
+        `We would like to inform you that we are unable to generate the ${reportType} of ${sensorNum} - ${siteName} period of ${period}, due to ${reason}. Thank you.`,
+        '',
+        'Regards,',
+        picName,
+      ].join('\n');
+
+      const htmlBody = `<p>尊敬的客户，您好！</p><p>谨此通知，由于<b>${escapeHtml(
+        zhReason
+      )}</b>，我们无法生成 <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
+        siteName
+      )}</b> <b>${escapeHtml(zhPeriod)}</b>的${escapeHtml(
+        zhType
+      )}。由此带来的不便，敬请谅解，谢谢。</p><p>Dear Customer,</p><p>We would like to inform you that we are unable to generate the ${escapeHtml(
+        reportType
+      )} of <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
+        siteName
+      )}</b> period of <b>${escapeHtml(period)}</b>, due to <b>${escapeHtml(
+        reason
+      )}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(picName)}</p>`;
+
+      return { subject, htmlBody, textBody };
+    }
+
     if (isIndo) {
       const trType = translateReportType(reportType);
       const trPeriod = translateMonthName(period);
@@ -226,6 +339,42 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
     )}</b>, due to <b>${escapeHtml(reason)}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(
       picName
     )}</p>`;
+    return { subject, htmlBody, textBody };
+  }
+
+  if (isChinese) {
+    const zhType = translateReportTypeZh(reportType);
+    const zhPeriod = formatPeriodToChinese(period);
+    const ddmmyyyy = formatPeriodDdmmyyyy(period);
+    const subject = `${
+      ddmmyyyy ? `${ddmmyyyy}_` : ''
+    }${zhType} ${sensorNum} - ${siteName} | ${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+
+    const textBody = [
+      '尊敬的客户，您好！',
+      '',
+      `请查看附件中的 ${sensorNum} - ${siteName} ${zhPeriod}${zhType}。谢谢`,
+      '',
+      'Dear Customer,',
+      '',
+      `Please find attached the ${reportType.toLowerCase()} for ${sensorNum} - ${siteName} period ${period}. Thank you.`,
+      '',
+      'Regards,',
+      picName,
+    ].join('\n');
+
+    const htmlBody = `<p>尊敬的客户，您好！</p><p>请查看附件中的 <b>${escapeHtml(
+      sensorNum
+    )}</b> - <b>${escapeHtml(siteName)}</b> <b>${escapeHtml(zhPeriod)}</b>${escapeHtml(
+      zhType
+    )}。谢谢</p><p>Dear Customer,</p><p>Please find attached the ${escapeHtml(
+      reportType.toLowerCase()
+    )} for <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
+      siteName
+    )}</b> period <b>${escapeHtml(period)}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(
+      picName
+    )}</p>`;
+
     return { subject, htmlBody, textBody };
   }
 

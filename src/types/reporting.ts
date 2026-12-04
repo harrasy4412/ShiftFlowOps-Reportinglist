@@ -287,6 +287,36 @@ export const UNABLE_REASON_OPTIONS = ['Link Down', 'Lost connection'] as const;
 
 export type UnableReasonType = (typeof UNABLE_REASON_OPTIONS)[number];
 
+const OBSERVED_TREND_SET = new Set<string>(OBSERVED_TREND_OPTIONS);
+
+export function normalizeObservedTrends(value: unknown): ObservedTrendType[] {
+  if (Array.isArray(value)) {
+    const seen = new Set<ObservedTrendType>();
+    const out: ObservedTrendType[] = [];
+    for (const item of value) {
+      if (typeof item === 'string' && OBSERVED_TREND_SET.has(item)) {
+        const typed = item as ObservedTrendType;
+        if (!seen.has(typed)) {
+          seen.add(typed);
+          out.push(typed);
+        }
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    if (OBSERVED_TREND_SET.has(value.trim())) {
+      return [value.trim() as ObservedTrendType];
+    }
+    const parts = value
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s): s is ObservedTrendType => OBSERVED_TREND_SET.has(s));
+    return Array.from(new Set(parts));
+  }
+  return [];
+}
+
 export interface ReportQueueEntry {
   reportId: string;
   status: QueueWorkStatus;
@@ -294,7 +324,7 @@ export interface ReportQueueEntry {
   startTime: string; // HH:MM edited manually by PIC
   endTime: string; // HH:MM edited manually by PIC
   done: boolean;
-  observedTrend: ObservedTrendType | '';
+  observedTrend: ObservedTrendType[];
   unableReason: UnableReasonType | '';
   sentTime: string; // HH:MM edited manually by PIC
   updatedAt?: string;
@@ -303,7 +333,7 @@ export interface ReportQueueEntry {
 export interface SiteEmailConfig {
   site: string;
   sensor: string; // '' = all sensors on site
-  language: 'English' | 'Indonesia';
+  language: 'English' | 'Indonesia' | 'Chinese';
   to: string;
   cc: string;
 }

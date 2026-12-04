@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Play, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { StatusLabel } from '../components/StatusText';
+import { TopScrollContainer } from '../components/TopScrollContainer';
 import { formatDisplayDate, minToText } from '../engine/timeUtils';
 import { GeneratedRun, PoolReport, WorkingPerson } from '../types/reporting';
 
@@ -228,7 +229,7 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
 
       {/* Main Data Grid */}
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <TopScrollContainer>
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -329,7 +330,7 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
               )}
             </tbody>
           </table>
-        </div>
+        </TopScrollContainer>
       </div>
     </div>
   );

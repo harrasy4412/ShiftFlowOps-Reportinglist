@@ -119,6 +119,34 @@ function withCachedRun(
   return next;
 }
 
+function normalizeQueueByShift(
+  rawQueue: Record<string, Record<string, ReportQueueEntry>> | undefined
+): Record<string, Record<string, ReportQueueEntry>> {
+  if (!rawQueue || typeof rawQueue !== 'object') return {};
+  const normalized: Record<string, Record<string, ReportQueueEntry>> = {};
+  for (const [shiftKey, shiftMap] of Object.entries(rawQueue)) {
+    if (!shiftMap || typeof shiftMap !== 'object') continue;
+    const cleanMap: Record<string, ReportQueueEntry> = {};
+    for (const [reportId, entry] of Object.entries(shiftMap)) {
+      if (!entry || typeof entry !== 'object') continue;
+      cleanMap[reportId] = {
+        reportId: entry.reportId || reportId,
+        status: entry.status || 'Not Started',
+        shiftOverride: entry.shiftOverride || '',
+        startTime: entry.startTime || '',
+        endTime: entry.endTime || '',
+        done: Boolean(entry.done),
+        observedTrend: normalizeObservedTrends(entry.observedTrend),
+        unableReason: entry.unableReason || '',
+        sentTime: entry.sentTime || '',
+        updatedAt: entry.updatedAt,
+      };
+    }
+    normalized[shiftKey] = cleanMap;
+  }
+  return normalized;
+}
+
 function loadInitialState(): PersistedWorkspace {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -128,15 +156,15 @@ function loadInitialState(): PersistedWorkspace {
         return {
           master: parsed.master,
           personnel: parsed.personnel,
-          roster: parsed.roster || SEED_ROSTER,
-          history: parsed.history || buildSeedHistory(),
+          roster: Array.isArray(parsed.roster) ? parsed.roster : SEED_ROSTER,
+          history: Array.isArray(parsed.history) ? parsed.history : buildSeedHistory(),
           matrixSettings: parsed.matrixSettings || DEFAULT_MATRIX_SETTINGS,
           settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
-          queueByShift: parsed.queueByShift || {},
-          runsByShift: parsed.runsByShift || {},
+          queueByShift: normalizeQueueByShift(parsed.queueByShift),
+          runsByShift: parsed.runsByShift && typeof parsed.runsByShift === 'object' ? parsed.runsByShift : {},
           emailConfigs:
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
               ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
@@ -671,18 +699,18 @@ export function useReportingStore() {
         setState({
           master: parsed.master,
           personnel: parsed.personnel,
-          roster: parsed.roster || [],
-          history: parsed.history || [],
+          roster: Array.isArray(parsed.roster) ? parsed.roster : [],
+          history: Array.isArray(parsed.history) ? parsed.history : [],
           matrixSettings: parsed.matrixSettings || DEFAULT_MATRIX_SETTINGS,
           settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
-          queueByShift: parsed.queueByShift || {},
-          runsByShift: parsed.runsByShift || {},
+          queueByShift: normalizeQueueByShift(parsed.queueByShift),
+          runsByShift: parsed.runsByShift && typeof parsed.runsByShift === 'object' ? parsed.runsByShift : {},
           emailConfigs:
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
-              ? parsed.emailConfigs
+              ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
               : buildDefaultEmailConfigs(parsed.master),
         });
         notify('success', 'Workspace backup restored.');
@@ -701,15 +729,15 @@ export function useReportingStore() {
       setState({
         master: payload.master,
         personnel: payload.personnel,
-        roster: payload.roster || [],
-        history: payload.history || [],
+        roster: Array.isArray(payload.roster) ? payload.roster : [],
+        history: Array.isArray(payload.history) ? payload.history : [],
         matrixSettings: payload.matrixSettings || DEFAULT_MATRIX_SETTINGS,
         settings: { ...DEFAULT_SETTINGS, ...(payload.settings || {}) },
         manualDate: payload.manualDate || '',
         shiftSelection: payload.shiftSelection || 'Auto',
         lastRun: payload.lastRun ?? null,
-        queueByShift: payload.queueByShift || {},
-        runsByShift: payload.runsByShift || {},
+        queueByShift: normalizeQueueByShift(payload.queueByShift),
+        runsByShift: payload.runsByShift && typeof payload.runsByShift === 'object' ? payload.runsByShift : {},
         emailConfigs:
           Array.isArray(payload.emailConfigs) && payload.emailConfigs.length > 0
             ? upgradeUntouchedEmailDefaults(payload.emailConfigs)

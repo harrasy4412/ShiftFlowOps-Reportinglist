@@ -119,13 +119,13 @@ export default function App() {
   } = useReportingStore();
 
   const {
-    authUser,
+    isAuthenticated,
     displayUsername,
     authChecking,
     syncStatus,
     lastSyncedAt,
     lastSyncedBy,
-    handleAuthSuccess,
+    signIn,
     pullFromCloud,
     pushToCloud,
     signOut,
@@ -178,8 +178,8 @@ export default function App() {
     );
   }
 
-  if (!authUser) {
-    return <LoginView onAuthSuccess={handleAuthSuccess} />;
+  if (!isAuthenticated) {
+    return <LoginView onLogin={signIn} />;
   }
 
   return (

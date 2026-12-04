@@ -1,0 +1,441 @@
+' ======= MODULE-LEVEL VARIABLES =======
+Dim AttachFilePaths As Collection
+
+Private Sub ComboBox1_Change()
+
+End Sub
+
+Private Sub ComboBox3_Change()
+
+End Sub
+
+Private Sub Image2_BeforeDragOver(ByVal Cancel As MSForms.ReturnBoolean, ByVal Data As MSForms.DataObject, ByVal X As Single, ByVal Y As Single, ByVal DragState As MSForms.fmDragState, ByVal Effect As MSForms.ReturnEffect, ByVal Shift As Integer)
+
+End Sub
+
+Private Sub Label7_Click()
+
+End Sub
+
+Private Sub Label8_Click()
+
+End Sub
+
+Private Sub Label9_Click()
+
+End Sub
+
+Private Sub TextBox4_Change()
+
+End Sub
+
+Private Sub UserForm_Initialize()
+    ' Initialize collection
+    Set AttachFilePaths = New Collection
+
+    ' Static Report Types
+    With ComboBox1
+        .Clear
+        .AddItem "Daily Report"
+        .AddItem "Weekly Report"
+        .AddItem "Weekly Summary Report"
+        .AddItem "DQP Assessment"
+        .AddItem "12-Hourly Report"
+    End With
+
+    ' Load unique Site Names from "Sensor Data", column A
+    Dim ws As Worksheet, cell As Range, siteDict As Object
+    Set ws = ThisWorkbook.Sheets("Sensor Data")
+    Set siteDict = CreateObject("Scripting.Dictionary")
+
+    Dim lastRow As Long
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+
+    For Each cell In ws.Range("A2:A" & lastRow)
+        If cell.Value <> "" And Not siteDict.exists(cell.Value) Then
+            siteDict.Add cell.Value, Nothing
+            ComboBox2.AddItem cell.Value
+        End If
+    Next cell
+
+    ' Initialize Reason ComboBox
+    With ComboBoxReason
+        .Clear
+        .AddItem "Link Down"
+        .AddItem "Lost Connection"
+        .AddItem "Insufficient Data"
+        .AddItem "No Live Wall Folder"
+    End With
+
+    ' Fix the form size (width and height) and center it
+    Me.Width = 549.6
+    Me.Height = 338.4
+
+    ' Center the form on the screen
+    Me.StartUpPosition = 1 ' CenterOwner (this centers the form)
+
+End Sub
+
+
+Private Sub ComboBox2_Change()
+    ' Populate Sensor Numbers (column B) based on selected site
+    Dim ws As Worksheet, i As Long, lastRow As Long
+    Dim selectedSite As String, sensorValue As String
+    Dim sensorDict As Object
+
+    Set ws = ThisWorkbook.Sheets("Sensor Data")
+    Set sensorDict = CreateObject("Scripting.Dictionary")
+
+    selectedSite = ComboBox2.Value
+    ComboBox3.Clear
+
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+
+    For i = 2 To lastRow
+        If ws.Cells(i, 1).Value = selectedSite Then
+            sensorValue = ws.Cells(i, 2).Value ' Column B = Sensor Number
+            If sensorValue <> "" And Not sensorDict.exists(sensorValue) Then
+                sensorDict.Add sensorValue, Nothing
+                ComboBox3.AddItem sensorValue
+            End If
+        End If
+    Next i
+End Sub
+
+Private Sub CommandButton3_Click()
+    ' Attach files and validate them
+    Dim fd As FileDialog, selectedFile As Variant
+
+    Set fd = Application.FileDialog(msoFileDialogFilePicker)
+    fd.AllowMultiSelect = True
+    fd.Title = "Select PDF File(s)"
+    
+    ' ?? Force filter to only PDF
+    fd.Filters.Clear
+    fd.Filters.Add "PDF Files", "*.pdf"
+    fd.FilterIndex = 1
+    
+    If fd.Show = -1 Then
+        For Each selectedFile In fd.SelectedItems
+            If ValidateFileStructure(CStr(selectedFile)) Then
+                AttachFilePaths.Add selectedFile
+            End If
+        Next
+    End If
+
+    lblFileCount.Caption = "Attached files: " & AttachFilePaths.Count
+End Sub
+
+Private Sub CommandButton1_Click()
+    If ComboBoxReason.Value <> "" Then
+        ' === UNABLE TO GENERATE REPORT MODE ===
+        If Not IsFormComplete Then
+            MsgBox "Please complete all fields before sending unable notification.", vbExclamation
+            Exit Sub
+        End If
+        
+        Call GenerateUnableEmail
+        ComboBoxReason.Value = "" ' Clear reason after sending
+    Else
+        ' === NORMAL EMAIL MODE ===
+        If Not IsFormComplete Then
+            MsgBox "Please complete all fields before sending email.", vbExclamation
+            Exit Sub
+        End If
+
+        If AttachFilePaths.Count = 0 Then
+            MsgBox "Please attach at least one file.", vbExclamation
+            Exit Sub
+        End If
+
+        Call CreateEmail
+    End If
+End Sub
+
+Private Sub GenerateUnableEmail()
+    On Error GoTo ErrorHandler
+
+    Dim outlookApp As Object
+    Dim outlookMail As Object
+    Dim strTo As String, strCC As String
+    Dim subjectLine As String
+    Dim bodyText As String
+    Dim siteName As String, reportType As String, translatedReportType As String
+    Dim sensorNum As String, period As String, translatedPeriod As String
+    Dim reason As String, pic As String
+    Dim emailLang As String
+
+    ' === Get values from form ===
+    siteName = ComboBox2.Value
+    reportType = ComboBox1.Value
+    sensorNum = ComboBox3.Value
+    period = TextBox4.Value
+    reason = ComboBoxReason.Value
+    pic = TextBox5.Value
+
+    strTo = siteName
+    strCC = siteName
+
+    ' === Get language from Sensor Data sheet (column C) ===
+    Dim ws As Worksheet
+    Dim lastRow As Long, i As Long
+    Set ws = ThisWorkbook.Sheets("Sensor Data")
+    lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    emailLang = "English" ' default
+
+    For i = 1 To lastRow
+        If ws.Cells(i, 1).Value = siteName And ws.Cells(i, 2).Value = sensorNum Then
+            emailLang = ws.Cells(i, 3).Value ' Column C = Language
+            Exit For
+        End If
+    Next i
+
+    ' === Prepare language-specific content ===
+    If LCase(emailLang) = "indonesia" Then
+        translatedReportType = TranslateReportType(reportType)
+        translatedPeriod = TranslateMonthName(period)
+
+        subjectLine = "Tidak Dapat Memproses " & translatedReportType & " " & sensorNum & " - " & siteName & " Periode " & translatedPeriod
+        bodyText = "Dengan Hormat," & vbNewLine & vbNewLine & _
+                   "Kami informasikan bahwa " & translatedReportType & " terhadap analisis data deformasi SSR dan SSR Data Quality Parameter pada " & _
+                   sensorNum & " - " & siteName & " periode " & translatedPeriod & " tidak dapat dibuat dikarenakan " & reason & ". Kami mohon maaf atas ketidaknyamanannya. Terima kasih." & _
+                   vbNewLine & vbNewLine & "Salam," & vbNewLine & pic
+    Else
+        subjectLine = "Unable to Generate the " & reportType & " of " & sensorNum & " - " & siteName & " period of " & period
+        bodyText = "Dear All," & vbNewLine & vbNewLine & _
+                   "We would like to inform you that we are unable to generate the " & reportType & " of " & sensorNum & " - " & siteName & _
+                   " period of " & period & ", due to " & reason & ". Thank you." & _
+                   vbNewLine & vbNewLine & "Regards," & vbNewLine & pic
+    End If
+
+    ' === Create and display email ===
+    Set outlookApp = CreateObject("Outlook.Application")
+    Set outlookMail = outlookApp.CreateItem(0)
+
+    With outlookMail
+        .To = strTo
+        .CC = strCC
+        .subject = subjectLine
+        .body = bodyText
+        .Display
+    End With
+
+    ComboBoxReason.Value = ""
+    Exit Sub
+
+ErrorHandler:
+    MsgBox "Error creating email: " & Err.Description, vbCritical
+End Sub
+
+
+
+Private Sub CreateEmail()
+    On Error GoTo ErrorHandler
+
+    Dim OutApp As Object, OutMail As Object
+    Dim subject As String, body As String
+    Dim filePath As Variant
+    Dim isBahasa As Boolean
+    Dim ws As Worksheet
+    Dim lastRow As Long
+    Dim i As Long
+    Dim translatedReportType As String
+    Dim reportType As String, sensorNum As String, siteName As String, period As String, picName As String
+
+    ' === Get values from form ===
+    siteName = ComboBox2.Value
+    sensorNum = ComboBox3.Value
+    reportType = ComboBox1.Value
+    period = TextBox4.Value
+    picName = TextBox5.Value
+
+    ' === Detect language preference ===
+    Set ws = ThisWorkbook.Sheets("Sensor Data")
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+
+    For i = 1 To lastRow
+        If ws.Cells(i, 1).Value = siteName Then
+            If LCase(ws.Cells(i, 3).Value) = "indonesia" Then
+                isBahasa = True
+            End If
+            Exit For
+        End If
+    Next i
+
+    ' === Setup Outlook ===
+    Set OutApp = CreateObject("Outlook.Application")
+    Set OutMail = OutApp.CreateItem(0)
+
+    ' === Build Subject & Body ===
+    If isBahasa Then
+        translatedReportType = TranslateReportType(reportType)
+
+        subject = translatedReportType & " " & sensorNum & " - " & siteName & " periode " & TranslateMonthName(period)
+        body = "<p>Dengan Hormat,</p>" & _
+               "<p>Terlampir " & translatedReportType & " terhadap analisis data deformasi dan SSR Data Quality Parameter pada " & _
+               "<b>" & sensorNum & "</b> - <b>" & siteName & "</b> periode <b>" & TranslateMonthName(period) & "</b>. Terima kasih</p>" & _
+               "<p>Salam,<br>" & picName & "</p>"
+    Else
+        subject = reportType & " of " & sensorNum & " - " & siteName & " period of " & period
+        body = "<p>Dear All,</p>" & _
+               "<p>Please find attached the " & LCase(reportType) & _
+               " for <b>" & sensorNum & "</b> - <b>" & siteName & "</b> period <b>" & period & "</b>. Thank you.</p>" & _
+               "<p>Regards,<br>" & picName & "</p>"
+    End If
+
+    ' === Send Email ===
+    With OutMail
+        .To = siteName
+        .CC = siteName
+        .subject = subject
+        .HTMLBody = body
+        For Each filePath In AttachFilePaths
+            .Attachments.Add CStr(filePath)
+        Next
+        .Display
+    End With
+
+    Exit Sub
+
+ErrorHandler:
+    MsgBox "Error creating email: " & Err.Description, vbCritical
+End Sub
+
+
+Private Function TranslateReportType(rpt As String) As String
+    Select Case rpt
+        Case "Daily Report": TranslateReportType = "Laporan Harian"
+        Case "Weekly Report": TranslateReportType = "Laporan Mingguan"
+        Case "DQP Assessment": TranslateReportType = "Penilaian DQP"
+        Case Else: TranslateReportType = rpt
+    End Select
+End Function
+
+Private Function TranslateMonthName(periodStr As String) As String
+    Dim engMonths As Variant, indMonths As Variant
+    Dim i As Integer
+
+    engMonths = Array("January", "February", "March", "April", "May", "June", _
+                      "July", "August", "September", "October", "November", "December")
+    indMonths = Array("Januari", "Februari", "Maret", "April", "Mei", "Juni", _
+                      "Juli", "Agustus", "September", "Oktober", "November", "Desember")
+
+    TranslateMonthName = periodStr
+
+    For i = 0 To 11
+        If InStr(1, periodStr, engMonths(i), vbTextCompare) > 0 Then
+            TranslateMonthName = Replace(periodStr, engMonths(i), indMonths(i), , , vbTextCompare)
+        End If
+    Next i
+End Function
+
+Private Function ExtractDateFromFileName(fileName As String) As Date
+
+    Dim re As Object
+    Dim matches As Object
+    Dim dateStr As String
+
+    Set re = CreateObject("VBScript.RegExp")
+    
+    With re
+        .Pattern = "\d{8}"   ' Cari 8 digit angka
+        .Global = False
+    End With
+
+    If re.Test(fileName) Then
+        Set matches = re.Execute(fileName)
+        dateStr = matches(0)
+
+        ExtractDateFromFileName = DateSerial( _
+            CInt(Right(dateStr, 4)), _
+            CInt(Mid(dateStr, 3, 2)), _
+            CInt(Left(dateStr, 2)))
+    Else
+        ExtractDateFromFileName = 0
+    End If
+
+End Function
+
+Private Function ParsePeriodDate(periodString As String) As Date
+    On Error Resume Next
+    Dim dt As Date
+    dt = dateValue(periodString)
+    If Err.Number = 0 Then
+        ParsePeriodDate = dt
+        Exit Function
+    End If
+
+    If IsNumeric(periodString) And Len(periodString) = 8 Then
+        ParsePeriodDate = DateSerial(CInt(Right(periodString, 4)), CInt(Mid(periodString, 3, 2)), CInt(Left(periodString, 2)))
+        Exit Function
+    End If
+    ParsePeriodDate = 0
+End Function
+
+Private Function GetReportTypeKeyword(rpt As String) As String
+    ' Filename contains the report type text as-is, e.g. "21072026 Daily Report of SR01 - SiteA"
+    ' Override here only if a specific type uses different wording in the filename
+    Select Case rpt
+        Case "12-Hourly Report": GetReportTypeKeyword = "12-Hourly Report" ' sesuaikan jika filenya beda, mis. "12 Hourly Report"
+        Case Else: GetReportTypeKeyword = rpt
+    End Select
+End Function
+
+Private Function ValidateFileStructure(filePath As String) As Boolean
+    Dim fileName As String, siteName As String
+    Dim fileDate As Date, periodDate As Date
+    Dim reportType As String, reportKeyword As String
+    Dim siteMatch As Boolean, dateMatch As Boolean, reportMatch As Boolean
+
+    fileName = Mid(filePath, InStrRev(filePath, "\") + 1)
+    siteName = ComboBox2.Text
+    reportType = ComboBox1.Text
+    reportKeyword = GetReportTypeKeyword(reportType)
+    periodDate = ParsePeriodDate(TextBox4.Text)
+    fileDate = ExtractDateFromFileName(fileName)
+
+    siteMatch = (InStr(1, fileName, siteName, vbTextCompare) > 0)
+    dateMatch = (fileDate = periodDate)
+    reportMatch = (InStr(1, fileName, reportKeyword, vbTextCompare) > 0)
+
+    ValidateFileStructure = (siteMatch And dateMatch And reportMatch)
+
+    If Not ValidateFileStructure Then
+        MsgBox "File validation failed:" & vbCrLf & vbCrLf & _
+               "File: " & fileName & vbCrLf & vbCrLf & _
+               "Required:" & vbCrLf & _
+               "- Site name: " & siteName & vbCrLf & _
+               "- Report type: " & reportKeyword & vbCrLf & _
+               "- Date: " & Format(periodDate, "dd mmmm yyyy") & vbCrLf & vbCrLf & _
+               "Found:" & vbCrLf & _
+               "- Site name: " & siteMatch & vbCrLf & _
+               "- Report type: " & reportMatch & vbCrLf & _
+               "- Date: " & IIf(fileDate = 0, "Not found", Format(fileDate, "dd mmmm yyyy")), vbExclamation
+    End If
+End Function
+
+Private Sub CommandButton4_Click()
+    frmCalendar.Show
+End Sub
+
+Private Function IsFormComplete() As Boolean
+    If ComboBox1.Value = "" Or ComboBox2.Value = "" Or ComboBox3.Value = "" _
+        Or TextBox4.Value = "" Or TextBox5.Value = "" Then
+        IsFormComplete = False
+    Else
+        IsFormComplete = True
+    End If
+End Function
+Private Sub UserForm_Activate()
+    Me.Zoom = 100 ' Set form zoom to 100% always
+End Sub
+
+Private Sub btnOpenCompileForm_Click()
+ StartFileMergeWithForm
+End Sub
+
+
+
+
+
+

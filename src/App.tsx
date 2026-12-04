@@ -8,6 +8,7 @@ import {
   Grid3X3,
   History,
   ListChecks,
+  Mail,
   Menu,
   Play,
   Settings,
@@ -24,6 +25,7 @@ import { FinalListView } from './views/FinalListView';
 import { HistoryView } from './views/HistoryView';
 import { MasterView } from './views/MasterView';
 import { MatrixView } from './views/MatrixView';
+import { OutlookCompilerView } from './views/OutlookCompilerView';
 import { PersonnelView } from './views/PersonnelView';
 import { PoolTraceView } from './views/PoolTraceView';
 import { ReportQueueView } from './views/ReportQueueView';
@@ -42,6 +44,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'daily-input', label: 'Daily Input & Roster', icon: CalendarClock },
       { id: 'final-list', label: 'Final Reporting List', icon: ClipboardList },
       { id: 'report-queue', label: 'Report Queue', icon: ListChecks },
+      { id: 'outlook-mail', label: 'Outlook & Word', icon: Mail },
       { id: 'dashboard', label: 'Operational Dashboard', icon: BarChart3 },
       { id: 'pool-trace', label: 'Pool & Assignment Trace', icon: TableProperties },
     ],
@@ -81,6 +84,7 @@ export default function App() {
     matrixSummary,
     manualOverridesExist,
     currentQueue,
+    emailConfigs,
     toast,
     notify,
     dismissToast,
@@ -92,6 +96,7 @@ export default function App() {
     updateHistory,
     updateMatrixSettings,
     updateSettings,
+    updateEmailConfigs,
     updateQueueEntry,
     selectQueueShift,
     resetCurrentQueue,
@@ -171,8 +176,8 @@ export default function App() {
               ['daily-input', 'Daily Input'],
               ['final-list', 'Final List'],
               ['report-queue', 'Report Queue'],
+              ['outlook-mail', 'Outlook & Word'],
               ['dashboard', 'Dashboard'],
-              ['matrix', 'Load Matrix'],
             ] as Array<[TabView, string]>
           ).map(([id, label]) => (
             <button
@@ -361,6 +366,19 @@ export default function App() {
                 onResetQueue={resetCurrentQueue}
                 onSyncToHistory={syncQueueToHistory}
                 onGenerate={requestGenerate}
+              />
+            )}
+
+            {activeTab === 'outlook-mail' && (
+              <OutlookCompilerView
+                master={state.master}
+                roster={state.roster}
+                run={state.lastRun}
+                queue={currentQueue}
+                emailConfigs={emailConfigs}
+                onUpdateEmailConfigs={updateEmailConfigs}
+                onUpdateQueueEntry={updateQueueEntry}
+                onNotify={notify}
               />
             )}
 

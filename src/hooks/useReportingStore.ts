@@ -24,6 +24,7 @@ import {
   ReportQueueEntry,
   RosterEntry,
   ShiftSelection,
+  SiteEmailConfig,
   SystemSettings,
 } from '../types/reporting';
 
@@ -45,6 +46,41 @@ interface PersistedWorkspace {
   lastRun: GeneratedRun | null;
   queueByShift?: Record<string, Record<string, ReportQueueEntry>>;
   runsByShift?: Record<string, GeneratedRun>;
+  emailConfigs?: SiteEmailConfig[];
+}
+
+function isIndonesianSite(site: string): boolean {
+  const s = site.toLowerCase();
+  return (
+    s.includes('pama') ||
+    s.includes('freeport') ||
+    s.includes('ptfi') ||
+    s.includes('indonesia') ||
+    s.includes('kpp') ||
+    s.includes('mifa') ||
+    s.includes('sebuku') ||
+    s.includes('kmr')
+  );
+}
+
+function buildDefaultEmailConfigs(master: MasterReport[]): SiteEmailConfig[] {
+  const seen = new Set<string>();
+  const configs: SiteEmailConfig[] = [];
+  for (const r of master) {
+    const site = r.site.trim();
+    if (!site) continue;
+    const key = site.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    configs.push({
+      site,
+      sensor: '',
+      language: isIndonesianSite(site) ? 'Indonesia' : 'English',
+      to: '',
+      cc: '',
+    });
+  }
+  return configs.sort((a, b) => a.site.localeCompare(b.site));
 }
 
 function withCachedRun(
@@ -80,6 +116,10 @@ function loadInitialState(): PersistedWorkspace {
           lastRun: parsed.lastRun ?? null,
           queueByShift: parsed.queueByShift || {},
           runsByShift: parsed.runsByShift || {},
+          emailConfigs:
+            Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
+              ? parsed.emailConfigs
+              : buildDefaultEmailConfigs(parsed.master),
         };
       }
     }
@@ -116,6 +156,7 @@ function loadInitialState(): PersistedWorkspace {
     lastRun: initialRun,
     queueByShift: {},
     runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
+    emailConfigs: buildDefaultEmailConfigs(SEED_MASTER_REPORTS),
   };
 }
 
@@ -326,6 +367,7 @@ export function useReportingStore() {
       lastRun: initialRun,
       queueByShift: {},
       runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
+      emailConfigs: buildDefaultEmailConfigs(SEED_MASTER_REPORTS),
     });
     notify('success', 'Workspace reset to factory sample data.');
   }, [notify]);
@@ -599,6 +641,10 @@ export function useReportingStore() {
           lastRun: parsed.lastRun ?? null,
           queueByShift: parsed.queueByShift || {},
           runsByShift: parsed.runsByShift || {},
+          emailConfigs:
+            Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
+              ? parsed.emailConfigs
+              : buildDefaultEmailConfigs(parsed.master),
         });
         notify('success', 'Workspace backup restored.');
       } catch {
@@ -613,6 +659,7 @@ export function useReportingStore() {
     matrixSummary,
     manualOverridesExist,
     currentQueue,
+    emailConfigs: state.emailConfigs || [],
     toast,
     notify,
     dismissToast: () => setToast(null),
@@ -627,6 +674,8 @@ export function useReportingStore() {
     updateMatrixSettings: (matrixSettings: MatrixSettings) =>
       setState((prev) => ({ ...prev, matrixSettings })),
     updateSettings: (settings: SystemSettings) => setState((prev) => ({ ...prev, settings })),
+    updateEmailConfigs: (emailConfigs: SiteEmailConfig[]) =>
+      setState((prev) => ({ ...prev, emailConfigs })),
     updateQueueEntry,
     selectQueueShift,
     resetCurrentQueue,

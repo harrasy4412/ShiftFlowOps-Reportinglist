@@ -300,10 +300,19 @@ export interface ReportQueueEntry {
   updatedAt?: string;
 }
 
+export interface SiteEmailConfig {
+  site: string;
+  sensor: string; // '' = all sensors on site
+  language: 'English' | 'Indonesia';
+  to: string;
+  cc: string;
+}
+
 export type TabView =
   | 'daily-input'
   | 'final-list'
   | 'report-queue'
+  | 'outlook-mail'
   | 'dashboard'
   | 'pool-trace'
   | 'master'

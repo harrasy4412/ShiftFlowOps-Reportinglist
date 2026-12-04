@@ -45,21 +45,18 @@ export function useSupabaseSync({
 
       if (res.status === 'table-missing') {
         setSyncStatus('table-missing');
-        setSyncMessage(res.message || 'Tabel Supabase belum dibuat.');
+        setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
         if (!silent) {
-          onNotify(
-            'warning',
-            'Tabel shiftflow_workspaces belum ada di Supabase. Buka Settings untuk menyalin SQL setup.'
-          );
+          onNotify('warning', 'Tabel sinkronisasi cloud belum tersedia.');
         }
         return;
       }
 
       if (res.status === 'error') {
         setSyncStatus('error');
-        setSyncMessage(res.message || 'Gagal mengambil data dari Supabase.');
+        setSyncMessage(res.message || 'Gagal mengambil data dari cloud.');
         if (!silent) {
-          onNotify('warning', res.message || 'Gagal sinkronisasi dari Supabase.');
+          onNotify('warning', res.message || 'Gagal sinkronisasi dari cloud.');
         }
         return;
       }
@@ -72,13 +69,12 @@ export function useSupabaseSync({
           setLastSyncedAt(res.updatedAt || new Date().toISOString());
           setLastSyncedBy(res.updatedBy || null);
           if (!silent) {
-            onNotify('success', 'Data workspace berhasil dimuat dari Supabase.');
+            onNotify('success', 'Data workspace berhasil dimuat dari cloud.');
           }
           return;
         }
       }
 
-      // Row doesn't exist yet -> seed initial workspace snapshot to Supabase
       const actor = formatDisplayUsername(session.user);
       const saved = await saveCloudWorkspace(stateRef.current, actor);
       if (saved.ok) {
@@ -86,14 +82,14 @@ export function useSupabaseSync({
         setLastSyncedAt(saved.updatedAt || new Date().toISOString());
         setLastSyncedBy(actor);
         if (!silent) {
-          onNotify('success', 'Workspace awal berhasil diunggah ke Supabase.');
+          onNotify('success', 'Workspace awal berhasil diunggah ke cloud.');
         }
       } else if (saved.tableMissing) {
         setSyncStatus('table-missing');
-        setSyncMessage(saved.message || 'Tabel Supabase belum dibuat.');
+        setSyncMessage(saved.message || 'Tabel sinkronisasi belum tersedia.');
       } else {
         setSyncStatus('error');
-        setSyncMessage(saved.message || 'Gagal menyimpan data ke Supabase.');
+        setSyncMessage(saved.message || 'Gagal menyimpan data ke cloud.');
       }
     },
     [session, replaceWorkspaceFromCloud, onNotify]
@@ -112,29 +108,25 @@ export function useSupabaseSync({
         setLastSyncedAt(res.updatedAt || new Date().toISOString());
         setLastSyncedBy(actor);
         if (!silent) {
-          onNotify('success', 'Perubahan workspace tersimpan ke Supabase.');
+          onNotify('success', 'Perubahan workspace tersimpan ke cloud.');
         }
       } else if (res.tableMissing) {
         setSyncStatus('table-missing');
-        setSyncMessage(res.message || 'Tabel Supabase belum dibuat.');
+        setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
         if (!silent) {
-          onNotify(
-            'warning',
-            'Tabel shiftflow_workspaces belum dibuat di Supabase. Salin SQL setup di menu Settings.'
-          );
+          onNotify('warning', 'Tabel sinkronisasi cloud belum tersedia.');
         }
       } else {
         setSyncStatus('error');
-        setSyncMessage(res.message || 'Gagal menyimpan ke Supabase.');
+        setSyncMessage(res.message || 'Gagal menyimpan ke cloud.');
         if (!silent) {
-          onNotify('warning', res.message || 'Gagal menyimpan ke Supabase.');
+          onNotify('warning', res.message || 'Gagal menyimpan ke cloud.');
         }
       }
     },
     [session, onNotify]
   );
 
-  // Initialize Supabase Auth listener
   useEffect(() => {
     let active = true;
     supabase.auth
@@ -165,7 +157,6 @@ export function useSupabaseSync({
     };
   }, []);
 
-  // Run initial cloud pull once after authentication
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId) return;
@@ -174,7 +165,6 @@ export function useSupabaseSync({
     void pullFromCloud(true);
   }, [session, pullFromCloud]);
 
-  // Debounced auto-save to Supabase whenever workspace changes while signed in
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId) return;

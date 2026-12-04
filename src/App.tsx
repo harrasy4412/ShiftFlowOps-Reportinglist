@@ -123,7 +123,6 @@ export default function App() {
     displayUsername,
     authChecking,
     syncStatus,
-    syncMessage,
     lastSyncedAt,
     lastSyncedBy,
     handleAuthSuccess,
@@ -173,7 +172,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
         <div className="rounded-lg border border-slate-200 bg-white px-6 py-4 text-xs font-medium text-slate-600">
-          Memeriksa sesi login Supabase...
+          Memeriksa sesi login...
         </div>
       </div>
     );
@@ -236,15 +235,9 @@ export default function App() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() =>
-              syncStatus === 'table-missing' ? selectTab('settings') : pushToCloud(false)
-            }
-            className={`hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              syncStatus === 'table-missing' || syncStatus === 'error'
-                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-            }`}
-            title="Sinkronisasi workspace dengan Supabase"
+            onClick={() => pushToCloud(false)}
+            className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+            title="Sinkronisasi data"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
@@ -254,8 +247,6 @@ export default function App() {
             <span>
               {syncStatus === 'syncing'
                 ? 'Syncing...'
-                : syncStatus === 'table-missing'
-                ? 'Setup SQL'
                 : syncStatus === 'synced'
                 ? 'Synced'
                 : 'Sync'}
@@ -520,7 +511,6 @@ export default function App() {
                 onRequestResetWorkspace={() => setConfirmState({ type: 'factory-reset' })}
                 cloudUser={displayUsername}
                 syncStatus={syncStatus}
-                syncMessage={syncMessage}
                 lastSyncedAt={lastSyncedAt}
                 lastSyncedBy={lastSyncedBy}
                 onPullCloud={() => void pullFromCloud(false)}

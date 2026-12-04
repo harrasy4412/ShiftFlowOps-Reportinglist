@@ -36,14 +36,14 @@ export function resolveLoginEmail(usernameOrEmail: string): {
 } {
   const trimmed = usernameOrEmail.trim();
   if (!trimmed) {
-    throw new Error('Username is required.');
+    throw new Error('Username wajib diisi.');
   }
 
   if (trimmed.includes('@')) {
     const lower = trimmed.toLowerCase();
     const parts = lower.split('@');
     if (parts.length !== 2 || !parts[0] || !parts[1].includes('.')) {
-      throw new Error('Format email/username tidak valid.');
+      throw new Error('Format username tidak valid.');
     }
     return {
       email: lower,
@@ -78,33 +78,3 @@ export function formatDisplayUsername(user: User | null): string {
   }
   return email || 'operator';
 }
-
-export const SUPABASE_SETUP_SQL = `-- 1. Tabel sinkronisasi workspace bersama ShiftFlow Ops
-create table if not exists public.shiftflow_workspaces (
-  workspace_id text primary key,
-  payload jsonb not null,
-  updated_by text,
-  updated_at timestamptz not null default now()
-);
-
-alter table public.shiftflow_workspaces enable row level security;
-
-drop policy if exists "Authenticated users can read workspace" on public.shiftflow_workspaces;
-create policy "Authenticated users can read workspace"
-  on public.shiftflow_workspaces for select
-  to authenticated
-  using (true);
-
-drop policy if exists "Authenticated users can insert workspace" on public.shiftflow_workspaces;
-create policy "Authenticated users can insert workspace"
-  on public.shiftflow_workspaces for insert
-  to authenticated
-  with check (true);
-
-drop policy if exists "Authenticated users can update workspace" on public.shiftflow_workspaces;
-create policy "Authenticated users can update workspace"
-  on public.shiftflow_workspaces for update
-  to authenticated
-  using (true)
-  with check (true);
-`;

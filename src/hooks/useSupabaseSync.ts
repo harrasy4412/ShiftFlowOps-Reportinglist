@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import {
   SINGLE_ACCOUNT_USERNAME,
+  SingleAccountAuthResult,
   authenticateSingleAccountWithSupabase,
   checkSupabaseReachable,
   formatDisplayUsername,
@@ -42,6 +43,9 @@ export function useSupabaseSync({
   const loggedInUsernameRef = useRef<string | null>(null);
   loggedInUsernameRef.current = loggedInUsername;
 
+  // In-memory-only reconnect closure (never persisted) when login occurred while database was unreachable
+  const pendingReconnectRef = useRef<(() => Promise<SingleAccountAuthResult>) | null>(null);
+
   const pullAttemptedForUserRef = useRef<string | null>(null);
   const initialPullDoneForUserRef = useRef<string | null>(null);
   const skipNextAutoSaveRef = useRef(false);
@@ -66,37 +70,69 @@ export function useSupabaseSync({
     }
   }, []);
 
-  const resolveActiveSession = useCallback(async (): Promise<Session | null> => {
-    if (sessionRef.current?.user) return sessionRef.current;
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data.session?.user) {
-        sessionRef.current = data.session;
-        setSession(data.session);
-        return data.session;
+  const resolveActiveSession = useCallback(
+    async (attemptReconnect = false, preserveLocalStateOnConnect = false): Promise<Session | null> => {
+      if (sessionRef.current?.user) return sessionRef.current;
+
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.user) {
+          pendingReconnectRef.current = null;
+          if (preserveLocalStateOnConnect) {
+            pullAttemptedForUserRef.current = data.session.user.id;
+            initialPullDoneForUserRef.current = data.session.user.id;
+          }
+          sessionRef.current = data.session;
+          setSession(data.session);
+          return data.session;
+        }
+      } catch {
+        // Ignore offline/memory lookup error
       }
-    } catch {
-      // Ignore offline/memory lookup error
-    }
-    return null;
-  }, []);
+
+      if (attemptReconnect && pendingReconnectRef.current) {
+        try {
+          const reconnectRes = await pendingReconnectRef.current();
+          if (reconnectRes.session?.user) {
+            pendingReconnectRef.current = null;
+            if (preserveLocalStateOnConnect) {
+              pullAttemptedForUserRef.current = reconnectRes.session.user.id;
+              initialPullDoneForUserRef.current = reconnectRes.session.user.id;
+            }
+            sessionRef.current = reconnectRes.session;
+            setSession(reconnectRes.session);
+            return reconnectRes.session;
+          }
+        } catch {
+          // Keep pendingReconnectRef intact so user can retry again
+        }
+      }
+
+      return null;
+    },
+    []
+  );
 
   const pushToCloud = useCallback(
     async (silent = false, allowRetry = true) => {
-      const activeSession = await resolveActiveSession();
+      if (savingInFlightRef.current) {
+        resaveQueuedRef.current = true;
+        return;
+      }
+
+      if (!silent) {
+        setSyncStatus('syncing');
+        setSyncMessage(null);
+      }
+
+      const activeSession = await resolveActiveSession(!silent, true);
       if (!activeSession?.user) {
         if (!silent) {
-          setSyncStatus('syncing');
           const health = await checkSupabaseReachable();
           setSyncStatus('error');
           setSyncMessage(health.message);
           onNotify('warning', health.message);
         }
-        return;
-      }
-
-      if (savingInFlightRef.current) {
-        resaveQueuedRef.current = true;
         return;
       }
 
@@ -119,18 +155,18 @@ export function useSupabaseSync({
           setLastSyncedAt(res.updatedAt || new Date().toISOString());
           setLastSyncedBy(actor);
           if (!silent) {
-            onNotify('success', 'Data berhasil disimpan ke Supabase.');
+            onNotify('success', 'Data berhasil disimpan ke Database.');
           }
         } else if (res.tableMissing) {
           resaveQueuedRef.current = false;
           setSyncStatus('table-missing');
           setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
           if (!silent) {
-            onNotify('warning', 'Tabel sinkronisasi di Supabase belum tersedia.');
+            onNotify('warning', 'Tabel sinkronisasi di database belum tersedia.');
           }
         } else {
           setSyncStatus('error');
-          setSyncMessage(res.message || 'Gagal menyimpan ke Supabase.');
+          setSyncMessage(res.message || 'Gagal menyimpan ke database.');
           if (allowRetry) {
             retryTimerRef.current = window.setTimeout(() => {
               retryTimerRef.current = null;
@@ -138,7 +174,7 @@ export function useSupabaseSync({
             }, 3000);
           }
           if (!silent) {
-            onNotify('warning', res.message || 'Gagal menyimpan ke Supabase.');
+            onNotify('warning', res.message || 'Gagal menyimpan ke database.');
           }
         }
       } finally {
@@ -156,10 +192,14 @@ export function useSupabaseSync({
 
   const pullFromCloud = useCallback(
     async (silent = false) => {
-      const activeSession = await resolveActiveSession();
+      if (!silent) {
+        setSyncStatus('syncing');
+        setSyncMessage(null);
+      }
+
+      const activeSession = await resolveActiveSession(!silent, false);
       if (!activeSession?.user) {
         if (!silent) {
-          setSyncStatus('syncing');
           const health = await checkSupabaseReachable();
           setSyncStatus('error');
           setSyncMessage(health.message);
@@ -179,16 +219,16 @@ export function useSupabaseSync({
           setSyncStatus('table-missing');
           setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
           if (!silent) {
-            onNotify('warning', 'Tabel sinkronisasi di Supabase belum tersedia.');
+            onNotify('warning', 'Tabel sinkronisasi di database belum tersedia.');
           }
           return;
         }
 
         if (res.status === 'error') {
           setSyncStatus('error');
-          setSyncMessage(res.message || 'Gagal mengambil data dari Supabase.');
+          setSyncMessage(res.message || 'Gagal mengambil data dari database.');
           if (!silent) {
-            onNotify('warning', res.message || 'Gagal memuat data dari Supabase.');
+            onNotify('warning', res.message || 'Gagal memuat data dari database.');
           }
           return;
         }
@@ -201,7 +241,7 @@ export function useSupabaseSync({
             setLastSyncedAt(res.updatedAt || new Date().toISOString());
             setLastSyncedBy(res.updatedBy || null);
             if (!silent) {
-              onNotify('success', 'Data berhasil dimuat dari Supabase.');
+              onNotify('success', 'Data berhasil dimuat dari Database.');
             }
             return;
           }
@@ -214,14 +254,14 @@ export function useSupabaseSync({
           setLastSyncedAt(saved.updatedAt || new Date().toISOString());
           setLastSyncedBy(actor);
           if (!silent) {
-            onNotify('success', 'Data awal berhasil disimpan ke Supabase.');
+            onNotify('success', 'Data awal berhasil disimpan ke Database.');
           }
         } else if (saved.tableMissing) {
           setSyncStatus('table-missing');
           setSyncMessage(saved.message || 'Tabel sinkronisasi belum tersedia.');
         } else {
           setSyncStatus('error');
-          setSyncMessage(saved.message || 'Gagal menyimpan data ke Supabase.');
+          setSyncMessage(saved.message || 'Gagal menyimpan data ke database.');
         }
       } finally {
         if (sessionRef.current?.user?.id === userId) {
@@ -260,9 +300,11 @@ export function useSupabaseSync({
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (nextSession?.user) {
+        pendingReconnectRef.current = null;
         setLoggedInUsername(formatDisplayUsername(nextSession.user, SINGLE_ACCOUNT_USERNAME));
       } else if (event === 'SIGNED_OUT') {
         clearTimers();
+        pendingReconnectRef.current = null;
         hasPendingSaveRef.current = false;
         resaveQueuedRef.current = false;
         pullAttemptedForUserRef.current = null;
@@ -351,18 +393,22 @@ export function useSupabaseSync({
       setLoggedInUsername(nextUser);
 
       if (result.session) {
+        pendingReconnectRef.current = null;
         sessionRef.current = result.session;
         setSession(result.session);
       } else {
+        pendingReconnectRef.current = () =>
+          authenticateSingleAccountWithSupabase(username, password);
         sessionRef.current = null;
         setSession(null);
         setSyncStatus('error');
         setSyncMessage(
-          result.warning || 'Server cloud belum merespons. Data tersimpan di perangkat ini.'
+          result.warning || 'Server database belum merespons. Data tersimpan di perangkat ini.'
         );
         onNotify(
           'warning',
-          result.warning || 'Masuk dalam mode lokal sementara karena server cloud belum merespons.'
+          result.warning ||
+            'Masuk dalam mode lokal sementara karena server database belum merespons. Klik Simpan Ulang setelah server aktif.'
         );
       }
 
@@ -376,6 +422,7 @@ export function useSupabaseSync({
     if (hasPendingSaveRef.current && sessionRef.current?.user) {
       await pushToCloud(true, false);
     }
+    pendingReconnectRef.current = null;
     pullAttemptedForUserRef.current = null;
     initialPullDoneForUserRef.current = null;
     hasPendingSaveRef.current = false;

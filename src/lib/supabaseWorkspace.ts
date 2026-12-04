@@ -165,7 +165,7 @@ export async function fetchCloudWorkspace(): Promise<CloudWorkspaceFetchResult> 
       if (isMissingTableError(error.code, error.message)) {
         return {
           status: 'table-missing',
-          message: 'Tabel shiftflow_workspaces belum ditemukan di Supabase.',
+          message: 'Tabel shiftflow_workspaces belum ditemukan di database.',
         };
       }
       return {
@@ -191,7 +191,7 @@ export async function fetchCloudWorkspace(): Promise<CloudWorkspaceFetchResult> 
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal terhubung ke Supabase.',
+      message: err instanceof Error ? err.message : 'Gagal terhubung ke database.',
     };
   }
 }
@@ -218,7 +218,7 @@ export async function saveCloudWorkspace(
         return {
           ok: false,
           tableMissing: true,
-          message: 'Tabel shiftflow_workspaces belum ditemukan di Supabase.',
+          message: 'Tabel shiftflow_workspaces belum ditemukan di database.',
         };
       }
       return {
@@ -234,7 +234,7 @@ export async function saveCloudWorkspace(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Gagal menyimpan data ke Supabase.',
+      message: err instanceof Error ? err.message : 'Gagal menyimpan data ke database.',
     };
   }
 }

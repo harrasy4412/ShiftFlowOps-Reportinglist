@@ -243,7 +243,7 @@ export default function App() {
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
-            title="Simpan semua perubahan ke Supabase"
+            title="Simpan semua perubahan ke Database"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
@@ -257,7 +257,7 @@ export default function App() {
                 ? 'Tersimpan'
                 : syncStatus === 'error'
                 ? 'Simpan Ulang'
-                : 'Simpan Supabase'}
+                : 'Simpan Database'}
             </span>
           </button>
 

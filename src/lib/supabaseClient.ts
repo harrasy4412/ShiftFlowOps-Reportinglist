@@ -32,7 +32,7 @@ const memoryAuthStorage: SupportedStorage = {
 
 function formatServerStatusMessage(status: number): string {
   if (status === 521 || status === 522 || status === 523 || status === 503 || status === 504) {
-    return `Server Supabase tidak merespons (HTTP ${status}). Pastikan project Supabase aktif (tidak Paused) dan coba lagi.`;
+    return `Server database tidak merespons (HTTP ${status}). Pastikan server database aktif dan coba lagi.`;
   }
   return `Koneksi ke server database sedang bermasalah (HTTP ${status}).`;
 }
@@ -82,7 +82,7 @@ async function fetchWithTimeout(
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error(
-        'Koneksi ke server Supabase timeout. Pastikan project Supabase aktif dan jaringan normal.'
+        'Koneksi ke server database timeout. Pastikan server database aktif dan jaringan normal.'
       );
     }
     throw err;
@@ -363,7 +363,7 @@ export async function checkSupabaseReachable(): Promise<{
       return {
         reachable: true,
         message:
-          'Server Supabase sudah aktif kembali. Silakan klik Keluar lalu Masuk kembali untuk menyambungkan sesi cloud.',
+          'Server database sudah aktif kembali. Klik Simpan Ulang untuk menyambungkan dan menyimpan data.',
       };
     }
     return {
@@ -376,7 +376,7 @@ export async function checkSupabaseReachable(): Promise<{
       message:
         err instanceof Error
           ? err.message
-          : 'Server Supabase tidak dapat dihubungi. Pastikan project Supabase aktif dan koneksi internet normal.',
+          : 'Server database tidak dapat dihubungi. Pastikan server database aktif dan koneksi internet normal.',
     };
   }
 }

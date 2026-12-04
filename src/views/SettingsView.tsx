@@ -88,9 +88,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const syncLabel =
     syncStatus === 'syncing'
-      ? 'Menyinkronkan...'
+      ? 'Menyimpan...'
       : syncStatus === 'synced'
-      ? 'Tersinkronisasi'
+      ? 'Tersimpan di Supabase'
+      : syncStatus === 'error' || syncStatus === 'table-missing'
+      ? 'Perlu Simpan Ulang'
       : 'Siap';
 
   return (
@@ -147,19 +149,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Cloud Sync Card */}
+      {/* Supabase Sync Card */}
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Database className="h-4 w-4 text-[#0F4C81]" />
               <h2 className="text-sm font-semibold text-slate-900">
-                Sinkronisasi Cloud &amp; Akun
+                Penyimpanan Supabase &amp; Akun
               </h2>
               <span
                 className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
                   syncStatus === 'synced'
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : syncStatus === 'error' || syncStatus === 'table-missing'
+                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
                     : 'bg-slate-100 text-slate-700'
                 }`}
               >
@@ -171,7 +175,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {lastSyncedAt && (
                 <>
                   {' '}
-                  · Terakhir sinkron{' '}
+                  · Terakhir tersimpan{' '}
                   <span className="font-mono-num">
                     {new Date(lastSyncedAt).toLocaleTimeString()}
                   </span>
@@ -189,7 +193,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <CloudDownload className="h-3.5 w-3.5 text-[#0F4C81]" />
-              Muat Data Cloud
+              Muat dari Supabase
             </button>
             <button
               type="button"
@@ -198,7 +202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md bg-[#0F4C81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] disabled:opacity-50"
             >
               <CloudUpload className="h-3.5 w-3.5" />
-              Simpan ke Cloud
+              Simpan ke Supabase
             </button>
           </div>
         </div>

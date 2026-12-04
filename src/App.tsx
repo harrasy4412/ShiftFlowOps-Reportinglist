@@ -236,20 +236,28 @@ export default function App() {
           <button
             type="button"
             onClick={() => pushToCloud(false)}
-            className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
-            title="Sinkronisasi data"
+            className={`hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              syncStatus === 'error' || syncStatus === 'table-missing'
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : syncStatus === 'synced'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+            title="Simpan semua perubahan ke Supabase"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
-                syncStatus === 'syncing' ? 'animate-spin text-[#0F4C81]' : 'text-slate-500'
+                syncStatus === 'syncing' ? 'animate-spin text-[#0F4C81]' : 'text-current'
               }`}
             />
             <span>
               {syncStatus === 'syncing'
-                ? 'Syncing...'
+                ? 'Menyimpan...'
                 : syncStatus === 'synced'
-                ? 'Synced'
-                : 'Sync'}
+                ? 'Tersimpan'
+                : syncStatus === 'error'
+                ? 'Simpan Ulang'
+                : 'Simpan Supabase'}
             </span>
           </button>
 

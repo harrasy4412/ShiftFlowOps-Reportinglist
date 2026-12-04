@@ -32,9 +32,66 @@ export function useSupabaseSync({
   const initialSyncedUserIdRef = useRef<string | null>(null);
   const skipNextAutoSaveRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const hasPendingSaveRef = useRef(false);
 
   const authUser: User | null = session?.user ?? null;
   const displayUsername = formatDisplayUsername(authUser);
+
+  const clearTimers = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const pushToCloud = useCallback(
+    async (silent = false, allowRetry = true) => {
+      if (!session?.user) return;
+      hasPendingSaveRef.current = false;
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+
+      setSyncStatus('syncing');
+      setSyncMessage(null);
+      const actor = formatDisplayUsername(session.user);
+      const res = await saveCloudWorkspace(stateRef.current, actor);
+
+      if (res.ok) {
+        setSyncStatus('synced');
+        setLastSyncedAt(res.updatedAt || new Date().toISOString());
+        setLastSyncedBy(actor);
+        if (!silent) {
+          onNotify('success', 'Data berhasil disimpan ke Supabase.');
+        }
+      } else if (res.tableMissing) {
+        setSyncStatus('table-missing');
+        setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
+        if (!silent) {
+          onNotify('warning', 'Tabel sinkronisasi di Supabase belum tersedia.');
+        }
+      } else {
+        setSyncStatus('error');
+        setSyncMessage(res.message || 'Gagal menyimpan ke Supabase.');
+        if (allowRetry) {
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            void pushToCloud(true, false);
+          }, 3000);
+        }
+        if (!silent) {
+          onNotify('warning', res.message || 'Gagal menyimpan ke Supabase.');
+        }
+      }
+    },
+    [session, onNotify]
+  );
 
   const pullFromCloud = useCallback(
     async (silent = false) => {
@@ -47,16 +104,16 @@ export function useSupabaseSync({
         setSyncStatus('table-missing');
         setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
         if (!silent) {
-          onNotify('warning', 'Tabel sinkronisasi cloud belum tersedia.');
+          onNotify('warning', 'Tabel sinkronisasi di Supabase belum tersedia.');
         }
         return;
       }
 
       if (res.status === 'error') {
         setSyncStatus('error');
-        setSyncMessage(res.message || 'Gagal mengambil data dari cloud.');
+        setSyncMessage(res.message || 'Gagal mengambil data dari Supabase.');
         if (!silent) {
-          onNotify('warning', res.message || 'Gagal sinkronisasi dari cloud.');
+          onNotify('warning', res.message || 'Gagal memuat data dari Supabase.');
         }
         return;
       }
@@ -69,7 +126,7 @@ export function useSupabaseSync({
           setLastSyncedAt(res.updatedAt || new Date().toISOString());
           setLastSyncedBy(res.updatedBy || null);
           if (!silent) {
-            onNotify('success', 'Data workspace berhasil dimuat dari cloud.');
+            onNotify('success', 'Data berhasil dimuat dari Supabase.');
           }
           return;
         }
@@ -82,49 +139,17 @@ export function useSupabaseSync({
         setLastSyncedAt(saved.updatedAt || new Date().toISOString());
         setLastSyncedBy(actor);
         if (!silent) {
-          onNotify('success', 'Workspace awal berhasil diunggah ke cloud.');
+          onNotify('success', 'Data awal berhasil disimpan ke Supabase.');
         }
       } else if (saved.tableMissing) {
         setSyncStatus('table-missing');
         setSyncMessage(saved.message || 'Tabel sinkronisasi belum tersedia.');
       } else {
         setSyncStatus('error');
-        setSyncMessage(saved.message || 'Gagal menyimpan data ke cloud.');
+        setSyncMessage(saved.message || 'Gagal menyimpan data ke Supabase.');
       }
     },
     [session, replaceWorkspaceFromCloud, onNotify]
-  );
-
-  const pushToCloud = useCallback(
-    async (silent = false) => {
-      if (!session?.user) return;
-      setSyncStatus('syncing');
-      setSyncMessage(null);
-      const actor = formatDisplayUsername(session.user);
-      const res = await saveCloudWorkspace(stateRef.current, actor);
-
-      if (res.ok) {
-        setSyncStatus('synced');
-        setLastSyncedAt(res.updatedAt || new Date().toISOString());
-        setLastSyncedBy(actor);
-        if (!silent) {
-          onNotify('success', 'Perubahan workspace tersimpan ke cloud.');
-        }
-      } else if (res.tableMissing) {
-        setSyncStatus('table-missing');
-        setSyncMessage(res.message || 'Tabel sinkronisasi belum tersedia.');
-        if (!silent) {
-          onNotify('warning', 'Tabel sinkronisasi cloud belum tersedia.');
-        }
-      } else {
-        setSyncStatus('error');
-        setSyncMessage(res.message || 'Gagal menyimpan ke cloud.');
-        if (!silent) {
-          onNotify('warning', res.message || 'Gagal menyimpan ke cloud.');
-        }
-      }
-    },
-    [session, onNotify]
   );
 
   useEffect(() => {
@@ -145,6 +170,8 @@ export function useSupabaseSync({
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
       if (!nextSession) {
+        clearTimers();
+        hasPendingSaveRef.current = false;
         initialSyncedUserIdRef.current = null;
         setSyncStatus('idle');
         setSyncMessage(null);
@@ -153,9 +180,10 @@ export function useSupabaseSync({
 
     return () => {
       active = false;
+      clearTimers();
       listener.subscription.unsubscribe();
     };
-  }, []);
+  }, [clearTimers]);
 
   useEffect(() => {
     const userId = session?.user?.id;
@@ -180,10 +208,11 @@ export function useSupabaseSync({
       window.clearTimeout(debounceTimerRef.current);
     }
 
+    hasPendingSaveRef.current = true;
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
-      void pushToCloud(true);
-    }, 1200);
+      void pushToCloud(true, true);
+    }, 800);
 
     return () => {
       if (debounceTimerRef.current !== null) {
@@ -193,14 +222,28 @@ export function useSupabaseSync({
     };
   }, [state, session, syncStatus, pushToCloud]);
 
+  // Flush any pending unsaved changes immediately when tab loses visibility
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && hasPendingSaveRef.current && session?.user) {
+        clearTimers();
+        void pushToCloud(true, false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [session, clearTimers, pushToCloud]);
+
   const handleAuthSuccess = useCallback((nextSession: Session) => {
     setSession(nextSession);
   }, []);
 
   const signOut = useCallback(async () => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+    clearTimers();
+    if (hasPendingSaveRef.current && session?.user) {
+      await pushToCloud(true, false);
     }
     initialSyncedUserIdRef.current = null;
     try {
@@ -211,7 +254,7 @@ export function useSupabaseSync({
     setSession(null);
     setSyncStatus('idle');
     setSyncMessage(null);
-  }, []);
+  }, [clearTimers, session, pushToCloud]);
 
   return {
     session,

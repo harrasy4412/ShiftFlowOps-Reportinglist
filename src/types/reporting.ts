@@ -62,6 +62,9 @@ export interface HistoryEntry {
   remark: string;
 }
 
+export type RadarCategory = 'FX' | 'Omni' | 'SARX' | 'XT';
+export type RemarkCategory = 'DQP' | 'No DQP Check';
+
 export interface MatrixSettings {
   windowDays: number;
   windowEnd: string; // YYYY-MM-DD or '' (latest history date)
@@ -70,19 +73,13 @@ export interface MatrixSettings {
   loadFloor: number;
   hardPercentile: number; // 0..1
   weights: {
-    time: number;
-    status: number;
-    trend: number;
-    conn: number;
-    type: number;
-    diff: number;
+    radar: number; // W_R
+    time: number; // W_T
+    remark: number; // W_M
   };
   maps: {
-    status: Record<HistoryStatus, number>;
-    trend: Record<1 | 2 | 3 | 4, number>;
-    conn: Record<ConnectionQuality, number>;
-    type: Record<FrequencyType, number>;
-    diff: Record<1 | 2 | 3, number>;
+    radar: Record<RadarCategory, number>;
+    remark: Record<RemarkCategory, number>;
   };
 }
 
@@ -91,6 +88,8 @@ export interface MatrixRow {
   reportId: string;
   site: string;
   sensor: string;
+  radarCategory: RadarCategory;
+  remarkCategory: RemarkCategory;
   type: FrequencyType;
   active: boolean;
   manualLoad: number;
@@ -100,12 +99,9 @@ export interface MatrixRow {
   timeAll: number | null;
   timeBlend: number | null;
   timeVsBase: number | null;
-  fTime: number | null;
-  fStatus: number | null;
-  fTrend: number | null;
-  fConn: number | null;
-  fType: number | null;
-  fDiff: number | null;
+  radarScore: number;
+  timeScore: number | null;
+  remarkScore: number;
   rawScore: number | null;
   loadPct: number | null;
   histLoad: number | null;
@@ -148,8 +144,10 @@ export interface SystemSettings {
   REBALANCE_MAX_PASSES: number;
   WARN_UTIL_PCT: number;
   CONC_WARN_LOAD: number;
-  EARLY_CUTOFF_1: string; // HH:MM
-  EARLY_CUTOFF_2: string; // HH:MM
+  DS_EARLY_CUTOFF_1: string; // HH:MM (Dayshift cutoff 1)
+  DS_EARLY_CUTOFF_2: string; // HH:MM (Dayshift cutoff 2)
+  NS_EARLY_CUTOFF_1: string; // HH:MM (Nightshift cutoff 1)
+  NS_EARLY_CUTOFF_2: string; // HH:MM (Nightshift cutoff 2)
   MIN_GAP_MIN: number;
   GAP_PENALTY: number;
   END_PENALTY: number;

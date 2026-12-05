@@ -1,0 +1,287 @@
+Report_ID	Site	Radar	Report_Name	Frequency	Schedule_Detail	Deadline	Load	Preferred_Role	Role_Priority	Assign_To	Remark	Additional_Note	Active
+R001	PAMA KIDECO	SSR342XT	Daily Summary Report	Daily	Monday, Wednesday, Thursday, Friday, Saturday, Sunday	9:30	1.0	SR1	3		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R002	PAMA KIDECO	SSR692XT	Daily Summary Report	Daily	Monday, Wednesday, Thursday, Friday, Saturday, Sunday	9:30	1.0	SR1	3		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R003	PAMA KIDECO	SSR343XT	Daily Summary Report	Daily	Monday, Wednesday, Thursday, Friday, Saturday, Sunday	9:30	1.0	SR2	3		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R004	PAMA KIDECO	SSR691XT	Daily Summary Report	Daily	Monday, Wednesday, Thursday, Friday, Saturday, Sunday	9:30	1.0	SR2	3		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R005	AMM MIFA	SSR786XT	Daily Summary Report	Daily	Every Day	8:00	1.0	SR3			"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R006	MMG Rosebery	SSR784FX	Daily Report	Daily	Every Day	9:00	1.0	OD3			"Report figures on several concern area
+Use spot velocity to measure the rate of deformation
+Use toward and away deformation on report"		Yes
+R007	Stevin Rock	SSR525FX	Daily Report	Daily	Every Day	11:00	1.0	OD4			"Use landscape page for 3D DTM figures and deformation graphic
+All labels in the 3D DTM figures and legends colour have to zoomed in
+Note the time of the sandstorm and the related events
+Consider the reason for the spike in the graph, labels in the graph have to be in chronological order
+Scale of deformation and time can be adjusted for clear visibility
+Please use MIQ Next to display the relative displacement chart
+Add the velocity chart eventhough no significant deformation trend was observed"		Yes
+R008	PAMA BTSJ	SSR722XT	Daily Summary Report	Daily	Monday, Tuesday, Wednesday, Friday, Sunday, Saturday	8:00	1.0	SR2			"- Include and capture the boundary area in deformation image
+-Include pixels/figure with velocity <1 mm/h or mm/day
+- Send to WhatsApp"		Yes
+R009	Red5 KOTH	SSR679XT	Daily Report	Daily	Every Day	9:30	1.0	OD1			Kindly mention the areas name that showing deformation		Yes
+R010	KPP Indexim	SSR917XT	Daily Summary Report	Daily	Every Day	09:30	1.0	OD2			"- Include the boundary area in scan area photo
+- Include velocity <1 mm/h
+- Send to WhatsApp"		Yes
+R011	Sesa Goa IOK	SSR754XT	Daily Report	Daily	Every Day	10:00	1.0	SR1			-		Yes
+R012	Sesa Goa IOK	SSR884XT	Daily Report	Daily	Every Day	10:00	1.0	OD3			-		Yes
+R013	Sesa Goa IOG	SSR881XT	Daily Report	Daily	Every Day	10:00	1.0	OD4			-		Yes
+R014	Mt. Carbine	SSR5007XT	Daily Report	Daily	Every Day	10:00	1.0	SR1			-		Yes
+R015	Maules Creek	SSR865XT	Daily Report	Daily	Every Day	10:30	1.0	SR1			 Only send the the “unable to generate daily report” to email Tri Simaibang		Yes
+R016	Tarrawonga	SSR798XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	8:00	1.0	SR3			-		Yes
+R017	Federal Pit	SSR458XT	Daily Report	Daily	Every Day	9:00	0.5	OD1			-	No DQP and Deformation Analysis	Yes
+R018	NGF- Janet Ivy	SSR871XT	Daily Report	Daily	Every Day	10:30	0.5	SR2			-	No DQP and Deformation Analysis	Yes
+R019	St. Ives	SSR797XT	Daily Report	Daily	Every Day	11:00	0.5	SR1			-	No DQP and Deformation Analysis	Yes
+R020	Sandfire	SSR956XT	Daily Report	Daily	Every Day	11:00	0.5	SR3			-	No DQP and Deformation Analysis	Yes
+R021	Sandfire	SSR981XT	Daily Report	Daily	Every Day	11:00	0.5	OD4			-	No DQP and Deformation Analysis	Yes
+R022	Orapa	SSR368FX	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	OD2			-		Yes
+R023	Orapa	SSR700XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	OD3			-		Yes
+R024	Orapa	SSR371FX	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	SR1			-		Yes
+R025	Orapa	SSR708XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	SR2			-		Yes
+R026	Orapa	SSR705XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	SR2			-		Yes
+R027	Orapa	SSR712XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	1.0	OD1			-		Yes
+R028	Jwaneng	SSR843XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	0.5	OD4			"Create “No significant deformation trend” once any movement has been detected.
+Display 3D DTM visualization if available."	No DQP and Deformation Analysis	Yes
+R029	Jwaneng	SSR845XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	0.5	OD2			"Create “No significant deformation trend” once any movement has been detected.
+Display 3D DTM visualization if available."	No DQP and Deformation Analysis	Yes
+R030	Jwaneng	SSR502XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	0.5	SR3			"Create “No significant deformation trend” once any movement has been detected.
+Display 3D DTM visualization if available."	No DQP and Deformation Analysis	Yes
+R031	Jwaneng	SSR659XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	12:00	0.5	OD3			"Create “No significant deformation trend” once any movement has been detected.
+Display 3D DTM visualization if available."	No DQP and Deformation Analysis	Yes
+R032	Letlhakane	SSR373XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	SR1			-		Yes
+R033	Letlhakane	SSR370XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	SR2			-		Yes
+R034	Letlhakane	SSR375XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD1			-		Yes
+R035	Letlhakane	SSR369XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	SR2			-		Yes
+R036	Damtshaa	SSR713XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	SR1			-		Yes
+R037	Damtshaa	SSR570XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD4			-		Yes
+R038	Damtshaa	SSR720XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD3			-		Yes
+R039	Damtshaa	SSR714XT	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD2			-		Yes
+R040	Slurry Dams	SSR990FX	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	ST31			Use toward and away deformation on report		Yes
+R041	Slurry Dams	SSR513FX	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD1			Use toward and away deformation on report		Yes
+R042	Slurry Dams	SSR989FX	Daily Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	1.0	OD4			Use toward and away deformation on report		Yes
+R043	Lucara 	SSR839XT	Daily Summary Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	0.5	SR3			-	No DQP and Deformation Analysis	Yes
+R044	Lucara 	SSR1005XT	Daily Summary Report	Daily	Monday, Thursday, Wednesday, Tuesday, Friday	13:00	0.5	OD2			-	No DQP and Deformation Analysis	Yes
+R045	Iduapriem	SSR536XT	Daily Report	Daily	Every Day	13:30	0.5	OD2			Use wallfolder name on subject and body email	No DQP and Deformation Analysis	Yes
+R046	Iduapriem	SSR819XT	Daily Report	Daily	Every Day	13:30	0.5	SR2			Use wallfolder name on subject and body email	No DQP and Deformation Analysis	Yes
+R047	Iduapriem	SSR926XT	Daily Report	Daily	Every Day	13:30	0.5	SR3			Use wallfolder name on subject and body email	No DQP and Deformation Analysis	Yes
+R048	Peabody	SSR787XT	Daily Report	Daily	Every Day	14:00	1.0	ST31			Include grid on scan area and deformation analysis 		Yes
+R049	Peabody	SSR788XT	Daily Report	Daily	Every Day	14:00	1.0	SR1			Include grid on scan area and deformation analysis 		Yes
+R050	Porcupine	SSR393XT	Daily Report	Daily	Every Day	23:00	0.5	OD1			-	No DQP and Deformation Analysis	Yes
+R051	Peabody	SSR5019XT	Daily Report	Daily	Every Day	14:00	1.0	SR3			Include grid on scan area and deformation analysis 		Yes
+R052	PAMA MTBU	SSR507XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Saturday, Sunday	14:30	1.0	SR3			"- Include and capture the boundary area in deformation image
+- Send to WhatsApp"		Yes
+R053	PAMA MTBU	SSR551XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Saturday, Sunday	14:30	1.0	OD2			"- Include and capture the boundary area in deformation image
+- Send to WhatsApp"		Yes
+R054	PAMA MTBU	SSR701XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Saturday, Sunday	14:30	1.0	OD3			"- Include and capture the boundary area in deformation image
+- Send to WhatsApp"		Yes
+R055	PAMA MTBU	SSR906XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Saturday, Sunday	14:30	1.0	OD1			"- Include and capture the boundary area in deformation image
+- Send to WhatsApp"		Yes
+R056	ZCMC Mine	SSR930FX	Daily Report	Daily	Every Day	14:30	1.0	SR2			-		Yes
+R057	Cameby Downs	SSR838XT	Daily Report	Daily	Every Day	14:30	1.0	ST31			-		Yes
+R058	Middlemount Mine	SSR832XT	Daily Report	Daily	Every Day	15:00	1.0	OD4			Include grid on scan area and deformation analysis 		Yes
+R059	Kimberley	SSR449SARx	Daily Report	Daily	Every Day	16:00	1.0	SR1			"1. Make sure to use average 24hr deformation image with long period (one month minimum).
+2. Include pixels/figures with velocity <1 mm/h or mm/day.
+3. for linear deformation show the live and average 24 hr.
+4. for nosignificant deformation show the weekly analysis and monthly analysis.
+5. Attach the screenshot of the front page of report on body email.
+6. No overlay 3D DTM with visual deformation"		Yes
+R060	Gruyere	SSR563XT	Daily Report	Daily	Every Day	15:30	0.5	ST31			-	No DQP and Deformation Analysis	Yes
+R061	Gruyere	SSR882XT	Daily Report	Daily	Every Day	15:30	0.5	SR2			-	No DQP and Deformation Analysis	Yes
+R062	Gruyere	SSR5044XT	Daily Report	Daily	Every Day	15:30	0.5	SR2			-	No DQP and Deformation Analysis	Yes
+R063	Freeport Indonesia	SSR983XT	Daily Summary Report	Daily	Every Day	16:30	0.5	OD4			-	No DQP and Deformation Analysis	Yes
+R064	Freeport Indonesia	SSR235XT	Daily Summary Report	Daily	Every Day	16:30	0.5	OD3			-	No DQP and Deformation Analysis	Yes
+R065	Freeport Indonesia	SSR986XT	Daily Summary Report	Daily	Every Day	16:30	0.5	OD1			-	No DQP and Deformation Analysis	Yes
+R066	Freeport Indonesia	SSR132XT	Daily Summary Report	Daily	Every Day	16:30	0.5	OD2			-	No DQP and Deformation Analysis	Yes
+R067	Freeport Indonesia	SSR987XT	Daily Summary Report	Daily	Every Day	16:30	0.5	SR1			-	No DQP and Deformation Analysis	Yes
+R068	HAMI	SSR1003XT	Daily Report	Daily	Monday, Tuesday, Wednesday, Friday, Thursday, Saturday	17:00	1.0	SR2			"> Please send the report before 17:00 Site Local Time.
+> Include deformation pixel and velocity in Deformation Summary.
+> Highlight the boundary of blasting area.
+> Compile the report into one document.
+> SSR1003XT as Radar no. 3 and SSR969XT as Radar no. 4."		Yes
+R069	HAMI	SSR969XT	Daily Report	Daily	Monday, Tuesday, Wednesday, Friday, Thursday, Saturday	17:00	1.0	SR2			"> Please send the report before 17:00 Site Local Time.
+> Include deformation pixel and velocity in Deformation Summary.
+> Highlight the boundary of blasting area.
+> Compile the report into one document.
+> SSR1003XT as Radar no. 3 and SSR969XT as Radar no. 4."		Yes
+R070	Ostapal	SSR649XT	Daily Report	Daily	Every Day	17:00	1.0	SR3			-		Yes
+R071	Yarrabee - Yancoal	SSR831XT	Daily Report	Daily	Every Day	17:30	1.0	SR2			-		Yes
+R072	Thiess Olive Downs	SSR976XT	Daily Report	Daily	Every Day	3:00	1.0	SR2			-		Yes
+R073	Questa Mine	SSR938XT	Daily Report	Daily	Every Day	19:00	0.5	SR3			"Include all alarm notifications from email and the current alarm status.
+Note in the summary report if the deformation area is expanding or shrinking.
+Do not change the figure location.
+Use mm/hour (VCP180 minutes) for the velocity.
+Show the transparency of global mask.
+Differentiate between unravelling (without rain) and riling (during rain/dragged by water)."	No DQP and Deformation Analysis	Yes
+R074	Byerwen Coal	SSR837XT	Daily Report	Daily	Every Day	17:00	1.0	SR1			-		Yes
+R075	Canadian Malartic	SSR498FX	Daily Report	Daily	Every Day	20:00	1.0	SR1			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."		Yes
+R076	Canadian Malartic	SSR539FX	Daily Report	Daily	Every Day	20:00	1.0	SR3			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."		Yes
+R077	Canadian Malartic	SSR624XT	Daily Report	Daily	Every Day	20:00	1.0	SR3			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."	No DQP and Deformation Analysis	Yes
+R078	Canadian Malartic	SSR724FX	Daily Report	Daily	Every Day	20:00	1.0	ST31			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."		Yes
+R079	Canadian Malartic	SSR952XT	Daily Report	Daily	Every Day	20:00	1.0	SR1			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."		Yes
+R080	Canadian Malartic	SSR1020XT	Daily Report	Daily	Every Day	20:00	1.0	SR2			"- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Use mm/day for the velocity
+Include report on concern area for SSR498FX.
+- Insert inverse velocity chart for eligible progressive deformation trend data."		Yes
+R081	Arcelormittal	 SSR339XT	Daily Report	Daily	Every Day	21:00	1.0	ST31			"Use the different color to highlight the concern area (to avoid ambiguity with deformatoin boundary).
+Use toward and away deformation on the report. "		Yes
+R082	Arcelormittal	 SSR340XT	Daily Report	Daily	Every Day	21:00	1.0	SR3			"Use the different color to highlight the concern area (to avoid ambiguity with deformatoin boundary).
+Use toward and away deformation on the report. "		Yes
+R083	Arcelormittal	SSR334XT	Daily Report	Daily	Every Day	21:00	1.0	SR2			"Use the different color to highlight the concern area (to avoid ambiguity with deformatoin boundary).
+Use toward and away deformation on the report. "		Yes
+R084	Arcelormittal	SSR934XT	Daily Report	Daily	Every Day	21:00	1.0	SR2			"Use the different color to highlight the concern area (to avoid ambiguity with deformatoin boundary).
+Use toward and away deformation on the report. "		Yes
+R085	Arcelormittal	SSR504Omni	Daily Report	Daily	Every Day	21:00	1.0	SR2			"Use the different color to highlight the concern area (to avoid ambiguity with deformatoin boundary).
+Use toward and away deformation on the report. "		Yes
+R086	Red Chris	SSR555XT	Daily Report	Daily	Every Day	22:00	1.0	SR3			"- Create figures with different colour and pick the figures with highest velcoity.
+- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Red Chris reports are still required to be submitted together."	No Deformation Analysis	Yes
+R087	Red Chris	SSR647FX	Daily Report	Daily	Every Day	22:00	1.5	SR2			"- Create figures with different colour and pick the figures with highest velcoity.
+- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Red Chris reports are still required to be submitted together."	No Deformation Analysis	Yes
+R088	Red Chris	SSR897Omni	Daily Report	Daily	Every Day	22:00	1.5	SR1			"- Create figures with different colour and pick the figures with highest velcoity.
+- Include pixels/ figures with velocity <1 mm/h or mm/day.
+- Red Chris reports are still required to be submitted together."	No Deformation Analysis	Yes
+R089	Gahcho Kue Mine	SSR389XT	Daily Report	Daily	Every Day	0:00	1.0	SR3			-		Yes
+R090	Gahcho Kue Mine	SSR222XT	Daily Report	Daily	Every Day	23:30	1.0				-		No
+R091	Gahcho Kue Mine	SSR864XT	Daily Report	Daily	Every Day	0:00	1.0	SR2			-		Yes
+R092	Gahcho Kue Mine	SSR584FX	Daily Report	Daily	Every Day	0:00	1.0	SR1			-		Yes
+R093	Elk View	SSR556XT	Daily Report	Daily	Monday, Tuesday, Wednesday, Friday, Saturday, Sunday	23:30	0.5	SR2			Send before 12:00 AM BPN Time	No DQP and Deformation Analysis	Yes
+R094	Elk View	SSR615XT	Daily Report	Daily	Monday, Tuesday, Wednesday, Friday, Saturday, Sunday	23:30	0.5	SR1			Send before 12:00 AM BPN Time	No DQP and Deformation Analysis	Yes
+R095	PAMA INDO	SSR860XT	Daily Summary Report	Daily	Every Day	15:00	1.0	SR1			"Include the boundary area in scan area photo.
+Send before 03:00 PM site time.
+Send to WhatsApp."		Yes
+R096	"Regis Resources 
+(KOC East Wall)"	SSR582XT	Daily Report	Daily	Every Day	0:30	0.5	SR1			Use mm/day for the velocity	No DQP and Deformation Analysis	Yes
+R097	"Regis Resources 
+(KOC West Wall)"	SSR664XT	Daily Report	Daily	Every Day	0:30	0.5	ST31			Use mm/day for the velocity	No DQP and Deformation Analysis	Yes
+R098	"Regis Resources 
+(IDAHO CENTRAL - WEST)"	SSR685XT	Daily Report	Daily	Every Day	0:30	0.5	SR3			Use mm/day for the velocity	No DQP and Deformation Analysis	Yes
+R099	Vale Copper Cliff	SSR620XT	Daily Report	Daily	Every Day	1:00	1.0	SR3			"Report figures on several concern area.
+Align the overall risk rating deformation on report with current TARP Level (including TARP color)."		Yes
+R100	Bulga	SSR545XT	Daily Report	Daily	Every Day	1:00	1.0				-		No
+R101	Grande Cache	SSR325XT	Daily Report	Daily	Every Day	1:30	1.0	SR1			Include grid on deformation analysis and use positive negative scale bar 		Yes
+R102	Grande Cache	SSR242XT	Daily Report	Daily	Every Day	1:30	1.0	SR2			Include grid on deformation analysis and use positive negative scale bar 		Yes
+R103	Aeris Resources 	SSR5021XT	Daily Report	Daily	Every Day	10:30	1.0	SR3			-		Yes
+R104	OK TEDI	SSR477XT	Daily Report	Daily	Every Day	2:00	0.5	SR3			Report is only generated for concern area and include the boundary area.	No DQP and Deformation Analysis	Yes
+R105	OK TEDI	SSR904XT	Daily Report	Daily	Every Day	2:00	0.5	SR2			"Please use towards away deformation on SSR904XT.
+Report is only generated for concern area and include the boundary area."	No DQP and Deformation Analysis	Yes
+R106	DH Sebuku	SSR559FX	Daily Report	Daily	Every Day	16:30	1.0	OD1			-		Yes
+R107	Thiess Stobie	SSR907XT	Daily Report	Daily	Every Day	16:00	0.5	SR3			In line with the request from Reza at the Geotech site, kindly ensure the daily report is submitted before 19:00 WITA	No DQP and Deformation Analysis	Yes
+R108	Curragh	SSR677XT	Daily Report	Daily	Every Day	03:00	1.0	SR1			"- Include deformation and FOG outside the concern area.
+-Kindly adjust the scale bar (deformation figure) to align with the deformation alarm threshold.
+- Use wallfolder name on subject and body email.
+- Sent before 5.00 AM Site Time."		Yes
+R109	Origin	SSR905XT	Daily Summary Report	Daily	Every Day	03:30	0.5	SR1			Please include the deformation and velocity charts for the deformation figure around the area of concern.	No DQP and Deformation Analysis	Yes
+R110	Origin	SSR951XT	Daily Summary Report	Daily	Every Day	03:30	0.5	SR3			Please include the deformation and velocity charts for the deformation figure around the area of concern.	No DQP and Deformation Analysis	Yes
+R111	Lihir Gold Mine	SSR657XT	Daily Report	Daily	Every Day	04:00	0.5	SR2			"Sent before 6.00 AM site time
+Use positive negative scale bar 
+Include 3D DTM overlay with visual deformation."	No DQP and Deformation Analysis	Yes
+R112	Lihir Gold Mine	SSR658XT	Daily Report	Daily	Every Day	04:00	0.5	SR3			"Sent before 6.00 AM site time
+Use positive negative scale bar 
+Include 3D DTM overlay with visual deformation."	No DQP and Deformation Analysis	Yes
+R113	PAMA KPCS 1	SSR706XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Friday, Sunday	06:00	1.0	SR1			"Include the boundary area in scan area photo
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R114	PAMA KPCS 1	SSR748XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Friday, Sunday	06:00	1.0	SR3			"Include the boundary area in scan area photo
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R115	PAMA KPCS 1	SSR553XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Friday, Sunday	06:00	1.0	SR2			"Include the boundary area in scan area photo
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R116	PAMA KPCS 2	SSR867XT	Daily Summary Report	Daily	Monday, Thursday, Tuesday, Wednesday, Friday, Saturday	06:00	1.0	SR3			"Include the boundary area in scan area photo
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R117	Meliadine	SSR596XT	Daily Report	Daily	Every Day	20:00	0.5	SR2				No DQP and Deformation Analysis	Yes
+R118	Tongon	SSR1008FX	Daily Report	Daily	Every Day	10:00	1.0	SR3					Yes
+R119	Evolution Mine Mungari	SSR5027XT	Daily Report	Daily	Every Day	04:00	1.0	SR1			"Send before 05:00 AM Site Local Time.
+Dashboard informations must be included to report.
+Use 3D DTM for visualization."		Yes
+R120	AMNS India	SSR984XT	Daily Report	Daily	Every Day	11:00	1.0	OD1			Include rainfall data for the period from 12 AM to 12 AM (Local Site time) of the previous day		Yes
+R121	KMR	SSR957XT	Daily Report	Daily	Every Day	11:00	1.0	OD3			Send to WhatsApp		Yes
+R122	KPP Indexim	SSR5039XT	Daily Summary Report	Daily	Every Day	09:30	1.0	OD1			"- Include the boundary area in scan area photo
+- Include velocity <1 mm/h
+- Send to WhatsApp"		Yes
+R123	Kolomela	All radars	Point Summary	Daily	Every Day	12:00	1.0						No
+R124	Sishen	All radars	Point Summary	Daily	Every Day	12:00	1.0						No
+R125	Elk View	SSR556XT	Weekly Report	Weekly	Thursday	23:30	1.0				Send before 12:00 AM BPN Time	No DQP and Deformation Analysis	Yes
+R126	Mokala 	SSR385XT	DQP Report	Daily	Every Day	14:00	1.0						No
+R127	Cadia	All radars	DQP Report	Daily	Every Day	3:00	1.0						No
+R128	Elk View	SSR615XT	Weekly Report	Weekly	Thursday	23:30	1.0				Send before 12:00 AM BPN Time	No DQP and Deformation Analysis	Yes
+R129	HAMI	SSR1003XT	Weekly Report	Weekly	Sunday	17:00	1.0				"> Please send the report before 17:00 Site Local Time.
+> Include deformation pixel and velocity in Deformation Summary.
+> Highlight the boundary of blasting area.
+> Compile the report into one document.
+> SSR1003XT as Radar no. 3 and SSR969XT as Radar no. 4."		Yes
+R130	HAMI	SSR969XT	Weekly Report	Weekly	Sunday	17:00	1.0				"> Please send the report before 17:00 Site Local Time.
+> Include deformation pixel and velocity in Deformation Summary.
+> Highlight the boundary of blasting area.
+> Compile the report into one document.
+> SSR1003XT as Radar no. 3 and SSR969XT as Radar no. 4."		Yes
+R131	Orapa	SSR5008XT	Weekly Summary Report	Weekly	Thursday	12:00	1.0				The report will be reviewed by Shift Leader or Coordinator Geotech.		Yes
+R132	PAMA BTSJ	SSR722XT	Weekly Summary Report	Weekly	Thursday	8:00	1.0	SR2			"- Include and capture the boundary area in deformation image
+-Include pixels/figure with velocity <1 mm/h or mm/day
+- Send to WhatsApp"	Weeky Summary + Whatsapp	Yes
+R133	PAMA KIDECO	SSR342XT	Weekly Summary Report	Weekly	Tuesday	9:30	1.0	SR1	4		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R134	PAMA KIDECO	SSR692XT	Weekly Summary Report	Weekly	Tuesday	9:30	1.0	SR1	4		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R135	PAMA KIDECO	SSR343XT	Weekly Summary Report	Weekly	Tuesday	9:30	1.0	SR2	4		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R136	PAMA KIDECO	SSR691XT	Weekly Summary Report	Weekly	Tuesday	9:30	1.0	SR2	4		"- Include the boundary area in scan area photo
+- Send to WhatsApp"		Yes
+R137	PAMA KPCS 1	SSR706XT	Weekly Summary Report	Weekly	Saturday	6:00	1.0				"Include the boundary area in scan area photo, add graphic chart of deformation
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R138	PAMA KPCS 1	SSR748XT	Weekly Summary Report	Weekly	Saturday	6:00	1.0				"Include the boundary area in scan area photo, add graphic chart of deformation
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R139	PAMA KPCS 1	SSR553XT	Weekly Summary Report	Weekly	Saturday	6:00	1.0				"Include the boundary area in scan area photo, add graphic chart of deformation
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R140	PAMA KPCS 2	SSR867XT	Weekly Summary Report	Weekly	Sunday	6:00	1.0				"Include the boundary area in scan area photo, add graphic chart of deformation
+Send to WhatsApp"	Send to WhatsApp Group	Yes
+R141	PAMA MTBU	SSR507XT	Weekly Summary Report	Weekly	Friday	14:30	1.5				"Include and capture the boundary area in deformation image.
+Record the sequences of deformation, record the linear significant velocity changes (ex : from x (mm/jam) to y (mm/jam))"		Yes
+R142	PAMA MTBU	SSR551XT	Weekly Summary Report	Weekly	Friday	14:30	1.5				"Include and capture the boundary area in deformation image.
+Record the sequences of deformation, record the linear significant velocity changes (ex : from x (mm/jam) to y (mm/jam))"		Yes
+R143	PAMA MTBU	SSR701XT	Weekly Summary Report	Weekly	Friday	14:30	1.5				"Include and capture the boundary area in deformation image.
+Record the sequences of deformation, record the linear significant velocity changes (ex : from x (mm/jam) to y (mm/jam))"		Yes
+R144	PAMA MTBU	SSR906XT	Weekly Summary Report	Weekly	Friday	14:30	1.5				"Include and capture the boundary area in deformation image.
+Record the sequences of deformation, record the linear significant velocity changes (ex : from x (mm/jam) to y (mm/jam))"		Yes
+R145	PTFI GML	ALL GML PTFI	Weekly Report	Weekly	Friday	10:00	1.0						Yes
+R146	Questa Mine	SSR938XT	Biweekly report	Biweekly	Week B |Saturday	19:00	0.5				"Include all alarm notifications from email and the current alarm status.
+Note in the summary report if the deformation area is expanding or shrinking.
+Do not change the figure location.
+Use mm/hour (VCP180 minutes) for the velocity.
+Show the transparency of global mask.
+Differentiate between unravelling (without rain) and riling (during rain/dragged by water)."	No DQP and Deformation Analysis	Yes
+R147	Tshipi Borwa	SSR344FX	Weekly Report	Weekly	Wednesday	15:30	1.5	OD			Include weekly downtime summary chart in the weekly report.		Yes
+R148	Equinox Gold	SSR387XT	Daily Report	Daily	Every Day	19:00	1.0	SR1					Yes
+R149	Equinox Gold	SSR5054XT	Daily Report	Daily	Every Day	19:00	1.0	SR3					Yes
+R150	Thiess Stobie	SSR909XT	Daily Report	Daily	Every Day	16:00	0.5	OD1				No DQP and Deformation Analysis	Yes
+R151	Leeuwfontein - Kolomela	SSR568XT	Daily Report	Daily	Every Day	9:00	1.0	SR1			Include alarm summary and alarm edit history		Yes
+R152	Leeuwfontein - Kolomela	SSR557XT	Daily Report	Daily	Every Day	9:00	1.0	SR3			Include alarm summary and alarm edit history		Yes
+R153	Leeuwfontein - Kolomela	SSR609XT	Daily Report	Daily	Every Day	9:00	1.0	SR3			Include alarm summary and alarm edit history		Yes
+R154	Leeuwfontein - Kolomela	SSR767FX	Daily Report	Daily	Every Day	9:00	1.0	OD			Include alarm summary and alarm edit history		Yes
+R155	Leeuwfontein - Kolomela	SSR608XT	Daily Report	Daily	Every Day	9:00	1.0	OD			Include alarm summary and alarm edit history		Yes
+R156	Kapstevel South - Kolomela	SSR610XT	Daily Report	Daily	Every Day	12:30	1.0	SR3			Include the alarm summary and alarm edit history.		Yes
+R157	Kapstevel South - Kolomela	SSR561XT	Daily Report	Daily	Every Day	12:30	1.0	OD			Include the alarm summary and alarm edit history.		Yes
+R158	Kapstevel North - Kolomela	SSR673FX	Daily Report	Daily	Every Day	13:30	1.0	SR1			Include the alarm summary and alarm edit history.		Yes
+R159	Kapstevel North - Kolomela	SSR5034XT	Daily Report	Daily	Every Day	13:30	1.0	SR2			Include the alarm summary and alarm edit history.		Yes
+R160	Tumad- Lapseki	SSR911Omni	Daily Report	Daily	Every Day	16:00	1.0	ODM					Yes
+R161	Tumad- Ivrindi	SSR913Omni	Daily Report	Daily	Every Day	16:00	1.0	OD5					Yes
+R162	Meadowbank	SSR560XT	Daily Report	Daily	Every Day	15:30	1.0	ST12					Yes
+R163	Meadowbank	SSR873XT	Daily Report	Daily	Every Day	15:30	1.0	OD3					Yes
+R164	Mana Mine	SSR5024XT	Daily Report	Daily	Every Day	20:00	1.0	SR2					Yes
+													

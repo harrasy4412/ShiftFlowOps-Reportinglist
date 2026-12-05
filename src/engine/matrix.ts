@@ -1,12 +1,87 @@
+import { DEFAULT_MATRIX_SETTINGS } from '../data/seedData';
 import {
   HistoryEntry,
   MasterReport,
   MatrixRow,
   MatrixSettings,
   MatrixSummary,
+  RadarCategory,
+  RemarkCategory,
   SystemSettings,
 } from '../types/reporting';
 import { addDaysISO, durationMinutes, formatDateISO } from './timeUtils';
+
+function toFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Safely normalizes persisted MatrixSettings (including older 6-factor payloads
+ * from localStorage or Supabase) into the 3-factor schema.
+ */
+export function normalizeMatrixSettings(raw: unknown): MatrixSettings {
+  const def = DEFAULT_MATRIX_SETTINGS;
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...def,
+      weights: { ...def.weights },
+      maps: {
+        radar: { ...def.maps.radar },
+        remark: { ...def.maps.remark },
+      },
+    };
+  }
+
+  const r = raw as Record<string, unknown>;
+  const rawWeights = (r.weights && typeof r.weights === 'object' ? r.weights : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawMaps = (r.maps && typeof r.maps === 'object' ? r.maps : {}) as Record<string, unknown>;
+  const rawRadarMap = (
+    rawMaps.radar && typeof rawMaps.radar === 'object' ? rawMaps.radar : {}
+  ) as Record<string, unknown>;
+  const rawRemarkMap = (
+    rawMaps.remark && typeof rawMaps.remark === 'object' ? rawMaps.remark : {}
+  ) as Record<string, unknown>;
+
+  const hasNewWeights =
+    typeof rawWeights.radar === 'number' && typeof rawWeights.remark === 'number';
+
+  return {
+    windowDays: Math.max(1, Math.round(toFiniteNumber(r.windowDays, def.windowDays))),
+    windowEnd: typeof r.windowEnd === 'string' ? r.windowEnd : def.windowEnd,
+    weekWeight: Math.min(1, Math.max(0, toFiniteNumber(r.weekWeight, def.weekWeight))),
+    minRecords: Math.max(1, Math.round(toFiniteNumber(r.minRecords, def.minRecords))),
+    loadFloor: Math.min(1, Math.max(0, toFiniteNumber(r.loadFloor, def.loadFloor))),
+    hardPercentile: Math.min(
+      1,
+      Math.max(0, toFiniteNumber(r.hardPercentile, def.hardPercentile))
+    ),
+    weights: hasNewWeights
+      ? {
+          radar: Math.max(0, toFiniteNumber(rawWeights.radar, def.weights.radar)),
+          time: Math.max(0, toFiniteNumber(rawWeights.time, def.weights.time)),
+          remark: Math.max(0, toFiniteNumber(rawWeights.remark, def.weights.remark)),
+        }
+      : { ...def.weights },
+    maps: {
+      radar: {
+        FX: toFiniteNumber(rawRadarMap.FX, def.maps.radar.FX),
+        Omni: toFiniteNumber(rawRadarMap.Omni, def.maps.radar.Omni),
+        SARX: toFiniteNumber(rawRadarMap.SARX, def.maps.radar.SARX),
+        XT: toFiniteNumber(rawRadarMap.XT, def.maps.radar.XT),
+      },
+      remark: {
+        DQP: toFiniteNumber(rawRemarkMap.DQP, def.maps.remark.DQP),
+        'No DQP Check': toFiniteNumber(
+          rawRemarkMap['No DQP Check'],
+          def.maps.remark['No DQP Check']
+        ),
+      },
+    },
+  };
+}
 
 function percentRankInc(sortedAsc: number[], x: number): number {
   const n = sortedAsc.length;
@@ -37,25 +112,52 @@ function normKeyPart(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-export function computeHistoryRowScores(h: HistoryEntry, matrixCfg: MatrixSettings) {
+export function classifyRadarType(radarOrSensor: string): RadarCategory {
+  const s = radarOrSensor.trim().toUpperCase();
+  if (!s) return 'XT';
+  if (s.includes('SARX')) return 'SARX';
+  if (s.includes('OMNI')) return 'Omni';
+  if (s.endsWith('FX') || /\bFX\b/.test(s)) return 'FX';
+  if (s.endsWith('XT') || /\bXT\b/.test(s)) return 'XT';
+  return 'XT';
+}
+
+export function classifyRemarkType(fields: {
+  additionalNote?: string;
+  remark?: string;
+  reportName?: string;
+}): RemarkCategory {
+  const combined = `${fields.additionalNote || ''} ${fields.remark || ''} ${
+    fields.reportName || ''
+  }`.toLowerCase();
+  if (
+    combined.includes('no dqp') ||
+    combined.includes('no-dqp') ||
+    combined.includes('without dqp') ||
+    combined.includes('tanpa dqp')
+  ) {
+    return 'No DQP Check';
+  }
+  return 'DQP';
+}
+
+export function computeHistoryRowScores(h: HistoryEntry, rawMatrixCfg: MatrixSettings) {
+  const matrixCfg = normalizeMatrixSettings(rawMatrixCfg);
   const timeMin = getEffectiveHistoryMinutes(h);
-  const statusScore = matrixCfg.maps.status[h.status] ?? 1;
-  const trendScore = matrixCfg.maps.trend[h.eventTrend] ?? 0;
-  const connScore = matrixCfg.maps.conn[h.connection] ?? 0.5;
-  const typeScore =
-    h.reportType === 'Daily' || h.reportType === 'Weekly' || h.reportType === 'Biweekly'
-      ? (matrixCfg.maps.type[h.reportType] ?? 0.5)
-      : 0;
-  const diffScore = matrixCfg.maps.diff[h.difficulty] ?? 0.33;
-  return { timeMin, statusScore, trendScore, connScore, typeScore, diffScore };
+  const radarCategory = classifyRadarType(h.sensor);
+  const radarScore = matrixCfg.maps.radar[radarCategory] ?? matrixCfg.maps.radar.XT;
+  const remarkCategory = classifyRemarkType({ remark: h.remark });
+  const remarkScore = matrixCfg.maps.remark[remarkCategory] ?? matrixCfg.maps.remark.DQP;
+  return { timeMin, radarCategory, radarScore, remarkCategory, remarkScore };
 }
 
 export function computeLoadMatrix(
   master: MasterReport[],
   history: HistoryEntry[],
-  matrixCfg: MatrixSettings,
+  rawMatrixCfg: MatrixSettings,
   settings: SystemSettings
 ): MatrixSummary {
+  const matrixCfg = normalizeMatrixSettings(rawMatrixCfg);
   const isManualMode = settings.LOAD_MODE === 'Manual';
 
   // Window end calculation: explicit windowEnd or max(history.date) or today
@@ -68,24 +170,19 @@ export function computeLoadMatrix(
     : maxHistDate || formatDateISO(new Date());
   const windowStart = addDaysISO(windowEndCalc, -(Math.max(1, matrixCfg.windowDays) - 1));
 
-  // Precompute history scores & group by site|sensor|type
-  type ScoredHist = {
+  // Precompute history durations & group by site|sensor|type
+  type HistDurationItem = {
     date: string;
     inWeek: boolean;
     timeMin: number | null;
-    statusScore: number;
-    trendScore: number;
-    connScore: number;
-    typeScore: number;
-    diffScore: number;
   };
 
-  const grouped = new Map<string, ScoredHist[]>();
+  const grouped = new Map<string, HistDurationItem[]>();
   for (const h of history) {
     const key = `${normKeyPart(h.site)}||${normKeyPart(h.sensor)}||${normKeyPart(h.reportType)}`;
-    const scores = computeHistoryRowScores(h, matrixCfg);
+    const timeMin = getEffectiveHistoryMinutes(h);
     const inWeek = h.date >= windowStart && h.date <= windowEndCalc;
-    const item: ScoredHist = { date: h.date, inWeek, ...scores };
+    const item: HistDurationItem = { date: h.date, inWeek, timeMin };
     const list = grouped.get(key);
     if (list) list.push(item);
     else grouped.set(key, [item]);
@@ -96,31 +193,21 @@ export function computeLoadMatrix(
     return nums.reduce((a, b) => a + b, 0) / nums.length;
   };
 
-  const blend = (weekNums: number[], allNums: number[], w: number): number | null => {
-    const aAll = avg(allNums);
-    if (aAll === null) return null;
-    if (weekNums.length === 0) return aAll;
-    const aWeek = avg(weekNums);
-    if (aWeek === null) return aAll;
-    return w * aWeek + (1 - w) * aAll;
-  };
-
   const ww = Math.min(1, Math.max(0, matrixCfg.weekWeight));
 
   interface IntermediateRow {
     no: number;
     report: MasterReport;
+    radarCategory: RadarCategory;
+    remarkCategory: RemarkCategory;
+    radarScore: number;
+    remarkScore: number;
     nAll: number;
     nWeek: number;
     timeWeek: number | null;
     timeAll: number | null;
     timeBlend: number | null;
     timeVsBase: number | null;
-    fStatus: number | null;
-    fTrend: number | null;
-    fConn: number | null;
-    fType: number | null;
-    fDiff: number | null;
   }
 
   const inter: IntermediateRow[] = master.map((r, idx) => {
@@ -139,46 +226,28 @@ export function computeLoadMatrix(
     const timeVsBase =
       timeWeek !== null && timeAll !== null && timeAll !== 0 ? timeWeek / timeAll - 1 : null;
 
-    const fStatus = blend(
-      weekItems.map((x) => x.statusScore),
-      items.map((x) => x.statusScore),
-      ww
-    );
-    const fTrend = blend(
-      weekItems.map((x) => x.trendScore),
-      items.map((x) => x.trendScore),
-      ww
-    );
-    const fConn = blend(
-      weekItems.map((x) => x.connScore),
-      items.map((x) => x.connScore),
-      ww
-    );
-    const fType = blend(
-      weekItems.map((x) => x.typeScore),
-      items.map((x) => x.typeScore),
-      ww
-    );
-    const fDiff = blend(
-      weekItems.map((x) => x.diffScore),
-      items.map((x) => x.diffScore),
-      ww
-    );
+    const radarCategory = classifyRadarType(r.radar);
+    const remarkCategory = classifyRemarkType({
+      additionalNote: r.additionalNote,
+      remark: r.remark,
+      reportName: r.reportName,
+    });
+    const radarScore = matrixCfg.maps.radar[radarCategory] ?? matrixCfg.maps.radar.XT;
+    const remarkScore = matrixCfg.maps.remark[remarkCategory] ?? matrixCfg.maps.remark.DQP;
 
     return {
       no: idx + 1,
       report: r,
+      radarCategory,
+      remarkCategory,
+      radarScore,
+      remarkScore,
       nAll,
       nWeek,
       timeWeek,
       timeAll,
       timeBlend,
       timeVsBase,
-      fStatus,
-      fTrend,
-      fConn,
-      fType,
-      fDiff,
     };
   });
 
@@ -187,28 +256,20 @@ export function computeLoadMatrix(
     .filter((v): v is number => v !== null)
     .sort((a, b) => a - b);
 
-  const wSum =
-    matrixCfg.weights.time +
-    matrixCfg.weights.status +
-    matrixCfg.weights.trend +
-    matrixCfg.weights.conn +
-    matrixCfg.weights.type +
-    matrixCfg.weights.diff;
+  const wR = matrixCfg.weights.radar;
+  const wT = matrixCfg.weights.time;
+  const wM = matrixCfg.weights.remark;
+  const wSum = wR + wT + wM;
 
   const withScores = inter.map((x) => {
-    const fTime = x.timeBlend === null ? null : percentRankInc(sortedTimeBlends, x.timeBlend);
+    const timeScore =
+      x.timeBlend === null ? null : percentRankInc(sortedTimeBlends, x.timeBlend);
     let rawScore: number | null = null;
-    if (x.nAll > 0 && fTime !== null && wSum > 0) {
+    if (x.nAll > 0 && wSum > 0 && (timeScore !== null || wT === 0)) {
       rawScore =
-        (matrixCfg.weights.time * fTime +
-          matrixCfg.weights.status * (x.fStatus ?? 0) +
-          matrixCfg.weights.trend * (x.fTrend ?? 0) +
-          matrixCfg.weights.conn * (x.fConn ?? 0) +
-          matrixCfg.weights.type * (x.fType ?? 0) +
-          matrixCfg.weights.diff * (x.fDiff ?? 0)) /
-        wSum;
+        (wR * x.radarScore + wT * (timeScore ?? 0) + wM * x.remarkScore) / wSum;
     }
-    return { ...x, fTime, rawScore };
+    return { ...x, timeScore, rawScore };
   });
 
   const sortedRawScores = withScores
@@ -225,7 +286,8 @@ export function computeLoadMatrix(
     const histLoad =
       loadPct === null ? null : Math.round((loadFloor + (1 - loadFloor) * loadPct) * 100) / 100;
     const eligible = histLoad !== null && x.nAll >= minRecs;
-    const pairNew = eligible && x.report.active && x.report.load > 0 && histLoad !== null ? histLoad : 0;
+    const pairNew =
+      eligible && x.report.active && x.report.load > 0 && histLoad !== null ? histLoad : 0;
     const pairOld = eligible && x.report.active && x.report.load > 0 ? x.report.load : 0;
     return { ...x, loadPct, histLoad, eligible, pairNew, pairOld };
   });
@@ -262,6 +324,8 @@ export function computeLoadMatrix(
       reportId: x.report.id,
       site: x.report.site,
       sensor: x.report.radar,
+      radarCategory: x.radarCategory,
+      remarkCategory: x.remarkCategory,
       type: x.report.frequency,
       active: x.report.active,
       manualLoad: x.report.load,
@@ -271,12 +335,9 @@ export function computeLoadMatrix(
       timeAll: x.timeAll,
       timeBlend: x.timeBlend,
       timeVsBase: x.timeVsBase,
-      fTime: x.fTime,
-      fStatus: x.fStatus,
-      fTrend: x.fTrend,
-      fConn: x.fConn,
-      fType: x.fType,
-      fDiff: x.fDiff,
+      radarScore: x.radarScore,
+      timeScore: x.timeScore,
+      remarkScore: x.remarkScore,
       rawScore: x.rawScore,
       loadPct: x.loadPct,
       histLoad: x.histLoad,

@@ -329,6 +329,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {run.warnings.some((w) => w.message.includes('LOCKED ASSIGNMENT CONFLICT')) && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 space-y-1"
+        >
+          <div className="font-semibold text-red-800">
+            LOCKED ASSIGNMENT CONFLICT DETECTED
+          </div>
+          <ul className="list-disc pl-4 space-y-0.5 text-red-800">
+            {run.warnings
+              .filter((w) => w.message.includes('LOCKED ASSIGNMENT CONFLICT'))
+              .map((w) => (
+                <li key={w.id}>{w.message}</li>
+              ))}
+          </ul>
+        </div>
+      )}
+
       {/* Operational Summary Strip (Report Progress Live Execution) */}
       <div className="grid grid-cols-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
         <div className="px-4 py-3.5">

@@ -3,15 +3,28 @@ import { FileUp, Plus, Trash2 } from 'lucide-react';
 import { TopScrollContainer } from '../components/TopScrollContainer';
 import { TsvImportModal } from '../components/TsvImportModal';
 import { parseMasterReportTsv } from '../engine/tsvImporter';
-import { FrequencyType, MasterReport } from '../types/reporting';
+import {
+  FrequencyType,
+  MasterReport,
+  PersonnelPosition,
+  RosterEntry,
+} from '../types/reporting';
 
 interface MasterViewProps {
   reports: MasterReport[];
+  personnel: PersonnelPosition[];
+  roster: RosterEntry[];
   onUpdate: (reports: MasterReport[]) => void;
   onNotify?: (tone: 'info' | 'success' | 'warning', message: string) => void;
 }
 
-export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNotify }) => {
+export const MasterView: React.FC<MasterViewProps> = ({
+  reports,
+  personnel,
+  roster,
+  onUpdate,
+  onNotify,
+}) => {
   const [search, setSearch] = useState('');
   const [activeOnly, setActiveOnly] = useState<'ALL' | 'YES' | 'NO'>('ALL');
   const [showImport, setShowImport] = useState(false);
@@ -33,6 +46,33 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
   });
   const [showAdd, setShowAdd] = useState(false);
 
+  const picOptions = useMemo(() => {
+    const rosterByCode = new Map<string, RosterEntry>();
+    for (const r of roster) {
+      if (r.code.trim()) rosterByCode.set(r.code.trim().toUpperCase(), r);
+    }
+    const seen = new Set<string>();
+    const opts: Array<{ code: string; label: string }> = [];
+    for (const p of personnel) {
+      const code = p.code.trim();
+      if (!code || seen.has(code.toUpperCase())) continue;
+      seen.add(code.toUpperCase());
+      const rEntry = rosterByCode.get(code.toUpperCase());
+      const shiftNames = [rEntry?.dayName?.trim(), rEntry?.nightName?.trim()]
+        .filter(Boolean)
+        .join(' / ');
+      const suffix = shiftNames ? ` (${shiftNames})` : p.positionName ? ` — ${p.positionName}` : '';
+      const inactiveTag = p.active ? '' : ' [Inactive]';
+      opts.push({ code, label: `${code}${suffix}${inactiveTag}` });
+    }
+    return opts;
+  }, [personnel, roster]);
+
+  const knownCodesUpper = useMemo(
+    () => new Set(picOptions.map((o) => o.code.toUpperCase())),
+    [picOptions]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return reports.filter((r) => {
@@ -45,7 +85,8 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
         r.radar.toLowerCase().includes(q) ||
         r.reportName.toLowerCase().includes(q) ||
         r.scheduleDetail.toLowerCase().includes(q) ||
-        r.preferredRole.toLowerCase().includes(q)
+        r.preferredRole.toLowerCase().includes(q) ||
+        r.assignTo.toLowerCase().includes(q)
       );
     });
   }, [reports, search, activeOnly]);
@@ -245,13 +286,19 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
               }
               className="font-mono-num rounded border border-slate-300 px-2.5 py-1.5 text-xs"
             />
-            <input
-              type="text"
-              placeholder="Assign_To (Code)"
+            <select
+              aria-label="Assign To for new report"
               value={newRow.assignTo}
               onChange={(e) => setNewRow({ ...newRow, assignTo: e.target.value })}
-              className="font-mono-num rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-            />
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+            >
+              <option value="">AUTO</option>
+              {picOptions.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               placeholder="Remark"
@@ -438,12 +485,29 @@ export const MasterView: React.FC<MasterViewProps> = ({ reports, onUpdate, onNot
                       />
                     </td>
                     <td className="px-2 py-1.5">
-                      <input
-                        type="text"
+                      <select
+                        aria-label={`Assign To for ${rep.id}`}
                         value={rep.assignTo}
                         onChange={(e) => updateField(realIdx, 'assignTo', e.target.value)}
-                        className="font-mono-num w-16 rounded border border-transparent px-1.5 py-1 text-slate-700 hover:border-slate-300 focus:border-[#0F4C81] focus:bg-white focus:outline-none"
-                      />
+                        className={`w-36 rounded border px-1.5 py-1 text-xs focus:border-[#0F4C81] focus:outline-none ${
+                          rep.assignTo.trim()
+                            ? 'border-sky-300 bg-sky-50 font-semibold text-[#0F4C81]'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <option value="">AUTO</option>
+                        {picOptions.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        {rep.assignTo.trim() &&
+                          !knownCodesUpper.has(rep.assignTo.trim().toUpperCase()) && (
+                            <option value={rep.assignTo.trim()}>
+                              {rep.assignTo.trim()} (Unavailable)
+                            </option>
+                          )}
+                      </select>
                     </td>
                     <td className="px-2 py-1.5">
                       <input

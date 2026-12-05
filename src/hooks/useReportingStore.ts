@@ -8,7 +8,7 @@ import {
   buildSeedHistory,
 } from '../data/seedData';
 import { exportDistributionListToExcel } from '../engine/excelExport';
-import { computeLoadMatrix } from '../engine/matrix';
+import { computeLoadMatrix, normalizeMatrixSettings } from '../engine/matrix';
 import {
   generateReportingList,
   recalculateWithOverrides,
@@ -30,6 +30,7 @@ import {
 } from '../types/reporting';
 
 const STORAGE_KEY = 'shiftflow_ops_workspace_v23';
+export const CURRENT_MASTER_REVISION = 'rev_20261205_h2';
 
 function getQueueShiftKey(shiftDate: string, isNight: boolean): string {
   return `${shiftDate}__${isNight ? 'Night' : 'Day'}`;
@@ -48,6 +49,7 @@ export interface PersistedWorkspace {
   queueByShift?: Record<string, Record<string, ReportQueueEntry>>;
   runsByShift?: Record<string, GeneratedRun>;
   emailConfigs?: SiteEmailConfig[];
+  masterRevision?: string;
 }
 
 function isIndonesianSite(site: string): boolean {
@@ -104,6 +106,32 @@ function buildDefaultEmailConfigs(master: MasterReport[]): SiteEmailConfig[] {
   return configs.sort((a, b) => a.site.localeCompare(b.site));
 }
 
+function mergeEmailConfigsWithMaster(
+  existing: SiteEmailConfig[] | undefined,
+  master: MasterReport[]
+): SiteEmailConfig[] {
+  const base = Array.isArray(existing) && existing.length > 0
+    ? upgradeUntouchedEmailDefaults(existing)
+    : [];
+  const seen = new Set(base.map((c) => c.site.trim().toLowerCase()));
+  const merged = [...base];
+  for (const r of master) {
+    const site = r.site.trim();
+    if (!site) continue;
+    const key = site.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push({
+      site,
+      sensor: '',
+      language: resolveDefaultSiteLanguage(site),
+      to: '',
+      cc: '',
+    });
+  }
+  return merged.sort((a, b) => a.site.localeCompare(b.site));
+}
+
 function withCachedRun(
   existing: Record<string, GeneratedRun> | undefined,
   run: GeneratedRun
@@ -147,19 +175,101 @@ function normalizeQueueByShift(
   return normalized;
 }
 
+function normalizeSystemSettings(
+  rawSettings: Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string } | undefined,
+  upgradeLegacyDefaults = false
+): SystemSettings {
+  const raw = rawSettings || {};
+  const {
+    EARLY_CUTOFF_1: legacyCutoff1,
+    EARLY_CUTOFF_2: legacyCutoff2,
+    ...rest
+  } = raw;
+
+  const merged: SystemSettings = {
+    ...DEFAULT_SETTINGS,
+    ...rest,
+    DS_EARLY_CUTOFF_1:
+      rest.DS_EARLY_CUTOFF_1 || legacyCutoff1 || DEFAULT_SETTINGS.DS_EARLY_CUTOFF_1,
+    DS_EARLY_CUTOFF_2:
+      rest.DS_EARLY_CUTOFF_2 || legacyCutoff2 || DEFAULT_SETTINGS.DS_EARLY_CUTOFF_2,
+    NS_EARLY_CUTOFF_1: rest.NS_EARLY_CUTOFF_1 || DEFAULT_SETTINGS.NS_EARLY_CUTOFF_1,
+    NS_EARLY_CUTOFF_2: rest.NS_EARLY_CUTOFF_2 || DEFAULT_SETTINGS.NS_EARLY_CUTOFF_2,
+  };
+
+  if (upgradeLegacyDefaults && raw.MINUTES_PER_LOAD === 60) {
+    merged.MINUTES_PER_LOAD = DEFAULT_SETTINGS.MINUTES_PER_LOAD;
+  }
+
+  return merged;
+}
+
+function upgradeWorkspaceToCurrentMaster(
+  parsed: Partial<PersistedWorkspace>
+): PersistedWorkspace {
+  const personnel = Array.isArray(parsed.personnel) && parsed.personnel.length > 0
+    ? parsed.personnel
+    : SEED_PERSONNEL;
+  const roster = Array.isArray(parsed.roster) ? parsed.roster : SEED_ROSTER;
+  const seededHistory = buildSeedHistory();
+  const history = seededHistory.length > 0
+    ? seededHistory
+    : Array.isArray(parsed.history)
+    ? parsed.history
+    : [];
+  const matrixSettings = normalizeMatrixSettings(parsed.matrixSettings);
+  const settings = normalizeSystemSettings(
+    parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string },
+    true
+  );
+  const manualDate = parsed.manualDate || '';
+  const shiftSelection = parsed.shiftSelection || 'Auto';
+  const matrix = computeLoadMatrix(SEED_MASTER_REPORTS, history, matrixSettings, settings);
+  const regeneratedRun = generateReportingList(
+    manualDate,
+    shiftSelection,
+    SEED_MASTER_REPORTS,
+    personnel,
+    roster,
+    matrix,
+    settings
+  );
+
+  return {
+    master: SEED_MASTER_REPORTS,
+    personnel,
+    roster,
+    history,
+    matrixSettings,
+    settings,
+    manualDate,
+    shiftSelection,
+    lastRun: regeneratedRun,
+    queueByShift: normalizeQueueByShift(parsed.queueByShift),
+    runsByShift: { [getQueueShiftKey(regeneratedRun.shiftDate, regeneratedRun.isNight)]: regeneratedRun },
+    emailConfigs: mergeEmailConfigsWithMaster(parsed.emailConfigs, SEED_MASTER_REPORTS),
+    masterRevision: CURRENT_MASTER_REVISION,
+  };
+}
+
 function loadInitialState(): PersistedWorkspace {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
       if (parsed && Array.isArray(parsed.master) && Array.isArray(parsed.personnel)) {
+        if (parsed.masterRevision !== CURRENT_MASTER_REVISION) {
+          return upgradeWorkspaceToCurrentMaster(parsed);
+        }
         return {
           master: parsed.master,
           personnel: parsed.personnel,
           roster: Array.isArray(parsed.roster) ? parsed.roster : SEED_ROSTER,
           history: Array.isArray(parsed.history) ? parsed.history : buildSeedHistory(),
-          matrixSettings: parsed.matrixSettings || DEFAULT_MATRIX_SETTINGS,
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+          matrixSettings: normalizeMatrixSettings(parsed.matrixSettings),
+          settings: normalizeSystemSettings(
+            parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
+          ),
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
@@ -169,6 +279,7 @@ function loadInitialState(): PersistedWorkspace {
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
               ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
               : buildDefaultEmailConfigs(parsed.master),
+          masterRevision: CURRENT_MASTER_REVISION,
         };
       }
     }
@@ -206,6 +317,7 @@ function loadInitialState(): PersistedWorkspace {
     queueByShift: {},
     runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
     emailConfigs: buildDefaultEmailConfigs(SEED_MASTER_REPORTS),
+    masterRevision: CURRENT_MASTER_REVISION,
   };
 }
 
@@ -292,7 +404,9 @@ export function useReportingStore() {
         overrideReportId,
         newPersonCode,
         state.settings,
-        matrixSummary
+        matrixSummary,
+        state.master,
+        state.personnel
       );
       setState((prev) => ({
         ...prev,
@@ -307,7 +421,7 @@ export function useReportingStore() {
           : `Recalculated. Manual overrides: ${nManual}.`
       );
     },
-    [state.lastRun, state.settings, matrixSummary, notify]
+    [state.lastRun, state.settings, matrixSummary, state.master, state.personnel, notify]
   );
 
   const iterateAgain = useCallback(() => {
@@ -375,7 +489,9 @@ export function useReportingStore() {
       null,
       null,
       state.settings,
-      matrixSummary
+      matrixSummary,
+      state.master,
+      state.personnel
     );
     setState((prev) => ({ ...prev, lastRun: synced }));
     try {
@@ -385,7 +501,7 @@ export function useReportingStore() {
       const msg = err instanceof Error ? err.message : 'Failed to export Excel workbook.';
       notify('warning', msg);
     }
-  }, [state.lastRun, state.settings, matrixSummary, notify]);
+  }, [state.lastRun, state.settings, matrixSummary, state.master, state.personnel, notify]);
 
   const resetAllSampleData = useCallback(() => {
     const history = buildSeedHistory();
@@ -417,6 +533,7 @@ export function useReportingStore() {
       queueByShift: {},
       runsByShift: { [getQueueShiftKey(initialRun.shiftDate, initialRun.isNight)]: initialRun },
       emailConfigs: buildDefaultEmailConfigs(SEED_MASTER_REPORTS),
+      masterRevision: CURRENT_MASTER_REVISION,
     });
     notify('success', 'Workspace reset to factory sample data.');
   }, [notify]);
@@ -701,8 +818,10 @@ export function useReportingStore() {
           personnel: parsed.personnel,
           roster: Array.isArray(parsed.roster) ? parsed.roster : [],
           history: Array.isArray(parsed.history) ? parsed.history : [],
-          matrixSettings: parsed.matrixSettings || DEFAULT_MATRIX_SETTINGS,
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+          matrixSettings: normalizeMatrixSettings(parsed.matrixSettings),
+          settings: normalizeSystemSettings(
+            parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
+          ),
           manualDate: parsed.manualDate || '',
           shiftSelection: parsed.shiftSelection || 'Auto',
           lastRun: parsed.lastRun ?? null,
@@ -712,6 +831,7 @@ export function useReportingStore() {
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
               ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
               : buildDefaultEmailConfigs(parsed.master),
+          masterRevision: parsed.masterRevision || CURRENT_MASTER_REVISION,
         });
         notify('success', 'Workspace backup restored.');
       } catch {
@@ -726,13 +846,19 @@ export function useReportingStore() {
       if (!payload || !Array.isArray(payload.master) || !Array.isArray(payload.personnel)) {
         return false;
       }
+      if (payload.masterRevision !== CURRENT_MASTER_REVISION) {
+        setState(upgradeWorkspaceToCurrentMaster(payload));
+        return true;
+      }
       setState({
         master: payload.master,
         personnel: payload.personnel,
         roster: Array.isArray(payload.roster) ? payload.roster : [],
         history: Array.isArray(payload.history) ? payload.history : [],
-        matrixSettings: payload.matrixSettings || DEFAULT_MATRIX_SETTINGS,
-        settings: { ...DEFAULT_SETTINGS, ...(payload.settings || {}) },
+        matrixSettings: normalizeMatrixSettings(payload.matrixSettings),
+        settings: normalizeSystemSettings(
+          payload.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
+        ),
         manualDate: payload.manualDate || '',
         shiftSelection: payload.shiftSelection || 'Auto',
         lastRun: payload.lastRun ?? null,
@@ -742,11 +868,67 @@ export function useReportingStore() {
           Array.isArray(payload.emailConfigs) && payload.emailConfigs.length > 0
             ? upgradeUntouchedEmailDefaults(payload.emailConfigs)
             : buildDefaultEmailConfigs(payload.master),
+        masterRevision: CURRENT_MASTER_REVISION,
       });
       return true;
     },
     []
   );
+
+  const updateMatrixSettings = useCallback((rawMatrixSettings: MatrixSettings) => {
+    const matrixSettings = normalizeMatrixSettings(rawMatrixSettings);
+    setState((prev) => {
+      if (!prev.lastRun) return { ...prev, matrixSettings };
+      const nextMatrix = computeLoadMatrix(
+        prev.master,
+        prev.history,
+        matrixSettings,
+        prev.settings
+      );
+      const nextRun = recalculateWithOverrides(
+        prev.lastRun,
+        null,
+        null,
+        prev.settings,
+        nextMatrix,
+        prev.master,
+        prev.personnel
+      );
+      return {
+        ...prev,
+        matrixSettings,
+        lastRun: nextRun,
+        runsByShift: withCachedRun(prev.runsByShift, nextRun),
+      };
+    });
+  }, []);
+
+  const updateSettings = useCallback((settings: SystemSettings) => {
+    setState((prev) => {
+      if (!prev.lastRun) return { ...prev, settings };
+      const nextMatrix = computeLoadMatrix(
+        prev.master,
+        prev.history,
+        prev.matrixSettings,
+        settings
+      );
+      const nextRun = recalculateWithOverrides(
+        prev.lastRun,
+        null,
+        null,
+        settings,
+        nextMatrix,
+        prev.master,
+        prev.personnel
+      );
+      return {
+        ...prev,
+        settings,
+        lastRun: nextRun,
+        runsByShift: withCachedRun(prev.runsByShift, nextRun),
+      };
+    });
+  }, []);
 
   return {
     state,
@@ -765,9 +947,8 @@ export function useReportingStore() {
     updatePersonnel: (personnel: PersonnelPosition[]) =>
       setState((prev) => ({ ...prev, personnel })),
     updateHistory: (history: HistoryEntry[]) => setState((prev) => ({ ...prev, history })),
-    updateMatrixSettings: (matrixSettings: MatrixSettings) =>
-      setState((prev) => ({ ...prev, matrixSettings })),
-    updateSettings: (settings: SystemSettings) => setState((prev) => ({ ...prev, settings })),
+    updateMatrixSettings,
+    updateSettings,
     updateEmailConfigs: (emailConfigs: SiteEmailConfig[]) =>
       setState((prev) => ({ ...prev, emailConfigs })),
     updateQueueEntry,

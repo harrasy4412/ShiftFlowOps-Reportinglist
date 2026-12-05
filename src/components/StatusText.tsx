@@ -5,7 +5,13 @@ export function getStatusTextClass(status: string): string {
   if (s === 'OK' || s === 'AUTO') {
     return s === 'OK' ? 'text-emerald-700 font-semibold' : 'text-slate-600 font-medium';
   }
-  if (s === 'CRITICAL' || s.includes('LATE') || s.includes('OVER') || s.includes('UNASSIGNED')) {
+  if (
+    s === 'CRITICAL' ||
+    s.includes('CONFLICT') ||
+    s.includes('LATE') ||
+    s.includes('OVER') ||
+    s.includes('UNASSIGNED')
+  ) {
     return 'text-red-700 font-semibold';
   }
   if (s === 'WARNING' || s.includes('NON-PREF') || s === 'MANUAL') {

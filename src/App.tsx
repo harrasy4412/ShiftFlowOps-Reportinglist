@@ -11,6 +11,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Pause,
   Play,
   RefreshCw,
   Settings,
@@ -125,6 +126,8 @@ export default function App() {
     syncStatus,
     lastSyncedAt,
     lastSyncedBy,
+    isBackupPaused,
+    toggleBackupPaused,
     signIn,
     pullFromCloud,
     pushToCloud,
@@ -237,13 +240,19 @@ export default function App() {
             type="button"
             onClick={() => pushToCloud(false)}
             className={`hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              syncStatus === 'error' || syncStatus === 'table-missing'
+              isBackupPaused
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : syncStatus === 'error' || syncStatus === 'table-missing'
                 ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                 : syncStatus === 'synced'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
-            title="Auto-save aktif: Setiap perubahan otomatis tersimpan ke Supabase database. Klik untuk simpan manual sekarang."
+            title={
+              isBackupPaused
+                ? 'Backup otomatis ke database dijeda. Klik untuk simpan manual sekarang.'
+                : 'Auto-save aktif: Setiap perubahan otomatis tersimpan ke database. Klik untuk simpan manual sekarang.'
+            }
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${
@@ -252,12 +261,32 @@ export default function App() {
             />
             <span>
               {syncStatus === 'syncing'
-                ? 'Menyimpan otomatis...'
-                : syncStatus === 'synced'
-                ? 'Tersimpan otomatis'
+                ? 'Menyimpan...'
+                : isBackupPaused
+                ? 'Backup Dijeda'
                 : syncStatus === 'error'
                 ? 'Simpan Ulang'
                 : 'Tersimpan otomatis'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleBackupPaused}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              isBackupPaused
+                ? 'border-[#0F4C81] bg-[#0F4C81]/10 text-[#0F4C81] hover:bg-[#0F4C81]/15'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+            title={
+              isBackupPaused
+                ? 'Lanjutkan backup otomatis ke database'
+                : 'Jeda backup otomatis ke database sementara'
+            }
+          >
+            {isBackupPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            <span className="hidden md:inline">
+              {isBackupPaused ? 'Lanjutkan Backup' : 'Jeda Backup'}
             </span>
           </button>
 
@@ -479,7 +508,13 @@ export default function App() {
             )}
 
             {activeTab === 'master' && (
-              <MasterView reports={state.master} onUpdate={updateMaster} onNotify={notify} />
+              <MasterView
+                reports={state.master}
+                personnel={state.personnel}
+                roster={state.roster}
+                onUpdate={updateMaster}
+                onNotify={notify}
+              />
             )}
 
             {activeTab === 'personnel' && (
@@ -513,7 +548,9 @@ export default function App() {
             {activeTab === 'settings' && (
               <SettingsView
                 settings={state.settings}
+                matrixSettings={state.matrixSettings}
                 onUpdate={updateSettings}
+                onUpdateMatrixSettings={updateMatrixSettings}
                 onExportBackup={exportBackupJson}
                 onImportBackup={importBackupJson}
                 onRequestResetWorkspace={() => setConfirmState({ type: 'factory-reset' })}
@@ -521,6 +558,8 @@ export default function App() {
                 syncStatus={syncStatus}
                 lastSyncedAt={lastSyncedAt}
                 lastSyncedBy={lastSyncedBy}
+                isBackupPaused={isBackupPaused}
+                onToggleBackupPaused={toggleBackupPaused}
                 onPullCloud={() => void pullFromCloud(false)}
                 onPushCloud={() => void pushToCloud(false)}
               />

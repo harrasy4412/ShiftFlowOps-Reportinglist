@@ -111,6 +111,9 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
 
   const critCount = run.warnings.filter((w) => w.severity === 'CRITICAL').length;
   const warnCount = run.warnings.filter((w) => w.severity === 'WARNING').length;
+  const lockedConflicts = run.warnings.filter((w) =>
+    w.message.includes('LOCKED ASSIGNMENT CONFLICT')
+  );
 
   return (
     <div className="space-y-4">
@@ -173,6 +176,22 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
           </button>
         </div>
       </div>
+
+      {lockedConflicts.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 space-y-1"
+        >
+          <div className="font-semibold text-red-800">
+            LOCKED ASSIGNMENT CONFLICT ({lockedConflicts.length})
+          </div>
+          <ul className="list-disc pl-4 space-y-0.5 text-red-800">
+            {lockedConflicts.map((w) => (
+              <li key={w.id}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Filters Bar */}
       <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -278,8 +297,14 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
                     <td className="px-3 py-1.5">
                       <select
                         value={person?.code || ''}
+                        disabled={isFixed}
+                        title={
+                          isFixed
+                            ? 'Locked by Master Report (Assign To). Edit Assign To in Master Reports to change or set AUTO.'
+                            : 'Select PIC to apply manual override'
+                        }
                         onChange={(e) => {
-                          if (e.target.value) {
+                          if (!isFixed && e.target.value) {
                             onOverridePic(report.id, e.target.value);
                           }
                         }}
@@ -288,14 +313,14 @@ export const FinalListView: React.FC<FinalListViewProps> = ({
                           isManual
                             ? 'border-amber-400 bg-amber-50 text-amber-950 font-semibold'
                             : isFixed
-                            ? 'border-sky-300 bg-sky-50 text-slate-900'
+                            ? 'border-sky-300 bg-sky-50 text-[#0F4C81] font-semibold cursor-not-allowed'
                             : 'border-slate-200 bg-amber-50/30 text-slate-900'
                         }`}
                       >
                         {!person && <option value="">-- Unassigned --</option>}
                         {run.personnel.map((p) => (
                           <option key={p.code} value={p.code}>
-                            {p.displayName}
+                            {p.displayName}{isFixed && p.code === person?.code ? ' (Locked)' : ''}
                           </option>
                         ))}
                       </select>

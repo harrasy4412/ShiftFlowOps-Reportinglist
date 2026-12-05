@@ -5,7 +5,6 @@ import { TsvImportModal } from '../components/TsvImportModal';
 import { computeHistoryRowScores } from '../engine/matrix';
 import { parseHistoryTsv } from '../engine/tsvImporter';
 import {
-  ConnectionQuality,
   HistoryEntry,
   HistoryReportType,
   HistoryStatus,
@@ -126,7 +125,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             Report Execution History
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            <span className="font-mono-num">{history.length.toLocaleString()}</span> records · Site + Sensor + Report_Type feed directly into the Load Matrix scoring engine.
+            <span className="font-mono-num">{history.length.toLocaleString()}</span> records · Site + Sensor + Report Type + Time (Min) + Remark feed into the 3-Factor Load Matrix (Radar Type, Time of Creation, Remark Type).
           </p>
         </div>
 
@@ -223,46 +222,28 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <option value="Done">Done</option>
               <option value="Unable">Unable</option>
             </select>
-            <select
-              value={newEntry.eventTrend}
-              onChange={(e) =>
-                setNewEntry({ ...newEntry, eventTrend: parseInt(e.target.value, 10) as 1 | 2 | 3 | 4 })
-              }
-              className="rounded border border-slate-300 px-2 py-1.5 text-xs"
-            >
-              <option value={1}>TARP 1</option>
-              <option value={2}>TARP 2</option>
-              <option value={3}>TARP 3</option>
-              <option value={4}>TARP 4</option>
-            </select>
-            <select
-              value={newEntry.connection}
-              onChange={(e) =>
-                setNewEntry({ ...newEntry, connection: e.target.value as ConnectionQuality })
-              }
-              className="rounded border border-slate-300 px-2 py-1.5 text-xs"
-            >
-              <option value="Good">Good</option>
-              <option value="Fair">Fair</option>
-              <option value="Poor">Poor</option>
-            </select>
-            <select
-              value={newEntry.difficulty}
-              onChange={(e) =>
-                setNewEntry({ ...newEntry, difficulty: parseInt(e.target.value, 10) as 1 | 2 | 3 })
-              }
-              className="rounded border border-slate-300 px-2 py-1.5 text-xs"
-            >
-              <option value={1}>Diff 1</option>
-              <option value={2}>Diff 2</option>
-              <option value={3}>Diff 3</option>
-            </select>
+            <input
+              type="number"
+              min="0"
+              step="0.1"
+              placeholder="Time (min)"
+              value={newEntry.timeOverrideMin ?? ''}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                const parsed = v === '' ? null : Number.parseFloat(v);
+                setNewEntry({
+                  ...newEntry,
+                  timeOverrideMin: parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : null,
+                });
+              }}
+              className="font-mono-num rounded border border-slate-300 px-2 py-1.5 text-xs"
+            />
             <input
               type="text"
-              placeholder="Remark"
+              placeholder="Remark (e.g. No DQP Check / Deformation trend)"
               value={newEntry.remark}
               onChange={(e) => setNewEntry({ ...newEntry, remark: e.target.value })}
-              className="rounded border border-slate-300 px-2 py-1.5 text-xs"
+              className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
             />
             <div className="flex items-center gap-2">
               <button
@@ -312,15 +293,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <th className="px-2.5 py-2.5">Pos</th>
                 <th className="px-2.5 py-2.5">Site</th>
                 <th className="px-2.5 py-2.5">Sensor</th>
+                <th className="px-2.5 py-2.5">Radar Type</th>
+                <th className="px-2.5 py-2.5 text-right">Radar Score</th>
                 <th className="px-2.5 py-2.5">Start</th>
                 <th className="px-2.5 py-2.5">Finished</th>
-                <th className="px-2.5 py-2.5 text-right">Min</th>
+                <th className="px-2.5 py-2.5 text-right">Time (Min)</th>
                 <th className="px-2.5 py-2.5">Type</th>
                 <th className="px-2.5 py-2.5">Status</th>
-                <th className="px-2.5 py-2.5">TARP</th>
-                <th className="px-2.5 py-2.5">Conn</th>
-                <th className="px-2.5 py-2.5">Diff</th>
-                <th className="px-2.5 py-2.5 text-right">Scores (S/T/C/Y/D)</th>
+                <th className="px-2.5 py-2.5">Remark Type</th>
+                <th className="px-2.5 py-2.5 text-right">Remark Score</th>
                 <th className="px-2.5 py-2.5">Remark</th>
                 <th className="px-2.5 py-2.5"></th>
               </tr>
@@ -335,6 +316,20 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <td className="font-mono-num px-2.5 py-2 font-medium text-slate-900">{h.position || '-'}</td>
                     <td className="px-2.5 py-2 text-slate-800 whitespace-nowrap">{h.site}</td>
                     <td className="px-2.5 py-2 text-slate-700 whitespace-nowrap">{h.sensor}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                          sc.radarCategory === 'XT'
+                            ? 'bg-slate-100 text-slate-700'
+                            : 'bg-sky-50 text-[#0F4C81]'
+                        }`}
+                      >
+                        {sc.radarCategory}
+                      </span>
+                    </td>
+                    <td className="font-mono-num px-2.5 py-2 text-right font-medium text-slate-800">
+                      {sc.radarScore.toFixed(2)}
+                    </td>
                     <td className="font-mono-num px-2.5 py-2 text-slate-700">{h.start || '-'}</td>
                     <td className="font-mono-num px-2.5 py-2 text-slate-700">{h.finished || '-'}</td>
                     <td className="font-mono-num px-2.5 py-2 text-right font-medium text-slate-900">
@@ -351,52 +346,22 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         <option value="Unable">Unable</option>
                       </select>
                     </td>
-                    <td className="px-2.5 py-1.5">
-                      <select
-                        value={h.eventTrend}
-                        onChange={(e) =>
-                          updateRow(h.uid, 'eventTrend', parseInt(e.target.value, 10) as 1 | 2 | 3 | 4)
-                        }
-                        className="font-mono-num rounded border border-slate-200 bg-white px-1.5 py-1 text-xs"
+                    <td className="px-2.5 py-2 whitespace-nowrap">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                          sc.remarkCategory === 'No DQP Check'
+                            ? 'bg-slate-100 text-slate-600'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
                       >
-                        <option value={1}>1</option>
-                        <option value={2}>2</option>
-                        <option value={3}>3</option>
-                        <option value={4}>4</option>
-                      </select>
+                        {sc.remarkCategory}
+                      </span>
                     </td>
-                    <td className="px-2.5 py-1.5">
-                      <select
-                        value={h.connection}
-                        onChange={(e) =>
-                          updateRow(h.uid, 'connection', e.target.value as ConnectionQuality)
-                        }
-                        className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs"
-                      >
-                        <option value="Good">Good</option>
-                        <option value="Fair">Fair</option>
-                        <option value="Poor">Poor</option>
-                      </select>
-                    </td>
-                    <td className="px-2.5 py-1.5">
-                      <select
-                        value={h.difficulty}
-                        onChange={(e) =>
-                          updateRow(h.uid, 'difficulty', parseInt(e.target.value, 10) as 1 | 2 | 3)
-                        }
-                        className="font-mono-num rounded border border-slate-200 bg-white px-1.5 py-1 text-xs"
-                      >
-                        <option value={1}>1</option>
-                        <option value={2}>2</option>
-                        <option value={3}>3</option>
-                      </select>
-                    </td>
-                    <td className="font-mono-num px-2.5 py-2 text-right text-slate-500 whitespace-nowrap">
-                      {sc.statusScore.toFixed(1)}/{sc.trendScore.toFixed(2)}/{sc.connScore.toFixed(1)}/
-                      {sc.typeScore.toFixed(1)}/{sc.diffScore.toFixed(2)}
+                    <td className="font-mono-num px-2.5 py-2 text-right font-medium text-slate-800">
+                      {sc.remarkScore.toFixed(2)}
                     </td>
                     <td className="px-2.5 py-2 text-slate-600 max-w-xs truncate" title={h.remark}>
-                      {h.remark}
+                      {h.remark || '-'}
                     </td>
                     <td className="px-2.5 py-2 text-right">
                       <button

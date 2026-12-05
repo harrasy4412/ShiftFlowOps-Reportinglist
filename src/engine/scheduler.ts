@@ -48,8 +48,10 @@ interface EffectiveConfig {
   maxPasses: number;
   warnUtilPct: number;
   concWarnLoad: number;
-  cutoff1: number;
-  cutoff2: number;
+  dsCutoff1: number;
+  dsCutoff2: number;
+  nsCutoff1: number;
+  nsCutoff2: number;
   minGapMin: number;
   gapPenalty: number;
   endPenalty: number;
@@ -108,8 +110,10 @@ function buildEffectiveConfig(s: SystemSettings, loadScale: number): EffectiveCo
   const effScale = loadHist && loadScale > 0 ? loadScale : 1;
   const dayStart = parseTimeToMinutes(s.DAY_START_TIME).ok ? parseTimeToMinutes(s.DAY_START_TIME).minutes : 360;
   const nightStart = parseTimeToMinutes(s.NIGHT_START_TIME).ok ? parseTimeToMinutes(s.NIGHT_START_TIME).minutes : 1080;
-  const cutoff1 = parseTimeToMinutes(s.EARLY_CUTOFF_1).ok ? parseTimeToMinutes(s.EARLY_CUTOFF_1).minutes : 600;
-  const cutoff2 = parseTimeToMinutes(s.EARLY_CUTOFF_2).ok ? parseTimeToMinutes(s.EARLY_CUTOFF_2).minutes : 720;
+  const dsCutoff1 = parseTimeToMinutes(s.DS_EARLY_CUTOFF_1).ok ? parseTimeToMinutes(s.DS_EARLY_CUTOFF_1).minutes : 600;
+  const dsCutoff2 = parseTimeToMinutes(s.DS_EARLY_CUTOFF_2).ok ? parseTimeToMinutes(s.DS_EARLY_CUTOFF_2).minutes : 720;
+  const nsCutoff1 = parseTimeToMinutes(s.NS_EARLY_CUTOFF_1).ok ? parseTimeToMinutes(s.NS_EARLY_CUTOFF_1).minutes : 1320;
+  const nsCutoff2 = parseTimeToMinutes(s.NS_EARLY_CUTOFF_2).ok ? parseTimeToMinutes(s.NS_EARLY_CUTOFF_2).minutes : 0;
 
   return {
     shiftMax: s.SHIFT_MAX_LOAD,
@@ -131,8 +135,10 @@ function buildEffectiveConfig(s: SystemSettings, loadScale: number): EffectiveCo
     maxPasses: s.REBALANCE_MAX_PASSES,
     warnUtilPct: s.WARN_UTIL_PCT,
     concWarnLoad: s.CONC_WARN_LOAD * effScale,
-    cutoff1,
-    cutoff2,
+    dsCutoff1,
+    dsCutoff2,
+    nsCutoff1,
+    nsCutoff2,
     minGapMin: s.MIN_GAP_MIN,
     gapPenalty: s.GAP_PENALTY,
     endPenalty: s.END_PENALTY,
@@ -331,6 +337,7 @@ function pickBestPerson(
   let bestIdx = -1;
   let bestScore = 0;
 
+  // Pass 1: Strict time-eligible non-SPECIAL PICs
   for (let p = 0; p < personnel.length; p += 1) {
     if (personnel[p].role !== 'SPECIAL') {
       if (isTimeEligible(p, reportIdx, reports, personnel, assign, cfg)) {
@@ -352,6 +359,32 @@ function pickBestPerson(
       }
     }
   }
+
+  if (bestIdx >= 0) {
+    return { bestIdx, bestScore };
+  }
+
+  // Pass 2: Fallback across all non-SPECIAL PICs so no radar/report is ever left unassigned
+  for (let p = 0; p < personnel.length; p += 1) {
+    if (personnel[p].role !== 'SPECIAL') {
+      const sc =
+        personCost(p, -1, reportIdx, reports, personnel, assign, cfg) -
+        personCost(p, -1, -1, reports, personnel, assign, cfg);
+      if (bestIdx === -1) {
+        bestIdx = p;
+        bestScore = sc;
+      } else if (sc < bestScore - 0.000001) {
+        bestIdx = p;
+        bestScore = sc;
+      } else if (Math.abs(sc - bestScore) <= 0.000001) {
+        if (personLoadNow(p, reports, assign) < personLoadNow(bestIdx, reports, assign)) {
+          bestIdx = p;
+          bestScore = sc;
+        }
+      }
+    }
+  }
+
   return { bestIdx, bestScore };
 }
 
@@ -371,6 +404,7 @@ function rebalancePasses(
     for (let i = 0; i < reports.length; i += 1) {
       if (types[i] === 'AUTO' && assign[i] >= 0) {
         const p0 = assign[i];
+        const wasEligibleOnP0 = isTimeEligible(p0, i, reports, personnel, assign, cfg);
         let bestQ = -1;
         let bestDelta = -0.000001;
 
@@ -380,7 +414,7 @@ function rebalancePasses(
               personCost(p0, -1, -1, reports, personnel, assign, cfg) +
               personCost(q, -1, -1, reports, personnel, assign, cfg);
             assign[i] = q;
-            if (isTimeEligible(q, i, reports, personnel, assign, cfg)) {
+            if (!wasEligibleOnP0 || isTimeEligible(q, i, reports, personnel, assign, cfg)) {
               const after =
                 personCost(p0, -1, -1, reports, personnel, assign, cfg) +
                 personCost(q, -1, -1, reports, personnel, assign, cfg);
@@ -406,14 +440,18 @@ function rebalancePasses(
           if (assign[i] >= 0 && assign[j] >= 0 && assign[i] !== assign[j]) {
             const p0 = assign[i];
             const q = assign[j];
+            const bothEligibleBefore =
+              isTimeEligible(p0, i, reports, personnel, assign, cfg) &&
+              isTimeEligible(q, j, reports, personnel, assign, cfg);
             const before =
               personCost(p0, -1, -1, reports, personnel, assign, cfg) +
               personCost(q, -1, -1, reports, personnel, assign, cfg);
             assign[i] = q;
             assign[j] = p0;
             if (
-              isTimeEligible(q, i, reports, personnel, assign, cfg) &&
-              isTimeEligible(p0, j, reports, personnel, assign, cfg)
+              !bothEligibleBefore ||
+              (isTimeEligible(q, i, reports, personnel, assign, cfg) &&
+                isTimeEligible(p0, j, reports, personnel, assign, cfg))
             ) {
               const after =
                 personCost(p0, -1, -1, reports, personnel, assign, cfg) +
@@ -519,11 +557,10 @@ function buildPoolAndPersonnel(
       if (row.load < 0 || Number.isNaN(row.load)) {
         addStaticWarn('DATA', 'WARNING', `Report ${id}: invalid Load - assumed 1.0.`);
       }
-      if (fixedTo) ld = 0;
 
       let hardScore = 0;
       let isHard = false;
-      if (cfg.loadHist && !fixedTo) {
+      if (cfg.loadHist) {
         const mRow = matrix.byReportId[id.toUpperCase()];
         if (mRow) {
           ld = mRow.appliedLoad;
@@ -536,7 +573,7 @@ function buildPoolAndPersonnel(
       let prefRole = normPref(prefTxt);
       let prefWeight = row.rolePriority !== null && row.rolePriority >= 0 ? row.rolePriority : 1;
 
-      if (isHard && cfg.hardPrefType && !prefTxt) {
+      if (!fixedTo && isHard && cfg.hardPrefType && !prefTxt) {
         prefTxt = cfg.hardPrefType;
         prefRole = normPref(prefTxt);
         prefWeight = cfg.hardPrefWeight;
@@ -702,8 +739,10 @@ function finalizeRun(
   const rDone = new Array<number>(nR).fill(0);
   const rLate = new Array<number>(nR).fill(0);
 
-  const cutoff1Rel = shiftRel(cfg.cutoff1, isNight, cfg.dayStart);
-  const cutoff2Rel = shiftRel(cfg.cutoff2, isNight, cfg.dayStart);
+  const rawCutoff1 = isNight ? cfg.nsCutoff1 : cfg.dsCutoff1;
+  const rawCutoff2 = isNight ? cfg.nsCutoff2 : cfg.dsCutoff2;
+  const cutoff1Rel = shiftRel(rawCutoff1, isNight, cfg.dayStart);
+  const cutoff2Rel = shiftRel(rawCutoff2, isNight, cfg.dayStart);
 
   for (let i = 0; i < nR; i += 1) {
     const p = assign[i];
@@ -817,8 +856,23 @@ function finalizeRun(
 
     for (let i = 0; i < nR; i += 1) {
       const p = assign[i];
+      const isFixed = types[i] === 'FIXED' || Boolean(reports[i].fixedTo);
       if (p >= 0) {
-        if (rLate[i] > 0) {
+        const lockedExceedsCap = isFixed && pLoad[p] > personnel[p].maxLoad + 0.0001;
+        const lockedPastEnd =
+          isFixed &&
+          personnel[p].endMin > 0 &&
+          (reports[i].deadlineMin > personnel[p].endMin ||
+            (rDone[i] > 0 && rDone[i] > personnel[p].endMin));
+
+        if (isFixed && (rLate[i] > 0 || lockedPastEnd)) {
+          addWarn(
+            'DEADLINE',
+            'CRITICAL',
+            `LOCKED ASSIGNMENT CONFLICT: Report ${reports[i].id} locked to ${personnel[p].code} (${personnel[p].displayName}) cannot meet deadline / Max_End_Time (projected ${minToText(rDone[i])}, deadline ${minToText(reports[i].deadlineMin)}${personnel[p].endMin > 0 ? `, Max_End ${minToText(personnel[p].endMin)}` : ''}).`
+          );
+          pCrit[p] = true;
+        } else if (rLate[i] > 0) {
           addWarn(
             'DEADLINE',
             'CRITICAL',
@@ -826,11 +880,20 @@ function finalizeRun(
           );
           pCrit[p] = true;
         }
-      } else if (reports[i].fixedTo) {
+
+        if (lockedExceedsCap) {
+          addWarn(
+            'CAPACITY',
+            'CRITICAL',
+            `LOCKED ASSIGNMENT CONFLICT: Report ${reports[i].id} locked to ${personnel[p].code} (${personnel[p].displayName}) exceeds capacity (${pLoad[p].toFixed(2)} > ${personnel[p].maxLoad.toFixed(2)}).`
+          );
+          pCrit[p] = true;
+        }
+      } else if (reports[i].fixedTo || isFixed) {
         addWarn(
           'CAPACITY',
           'CRITICAL',
-          `Report ${reports[i].id} is fixed to ${reports[i].fixedTo}, who is not on duty in this shift - NOT assigned.`
+          `LOCKED ASSIGNMENT CONFLICT: Report ${reports[i].id} locked to ${reports[i].fixedTo || 'PIC'}, who is unavailable on duty in this shift (load ${reports[i].loadVal.toFixed(2)} retained, NOT moved).`
         );
       } else {
         addWarn('CAPACITY', 'CRITICAL', `Report ${reports[i].id} is NOT assigned.`);
@@ -955,13 +1018,24 @@ function finalizeRun(
           ) / 100
         : 0;
 
+    const isFixed = types[i] === 'FIXED' || Boolean(reports[i].fixedTo);
     let rowStatus = '';
     if (p < 0) {
-      rowStatus = 'UNASSIGNED';
+      rowStatus = isFixed ? 'LOCKED ASSIGNMENT CONFLICT; PIC UNAVAILABLE' : 'UNASSIGNED';
     } else {
       const parts: string[] = [];
+      const pastEnd =
+        isFixed &&
+        personnel[p].endMin > 0 &&
+        (reports[i].deadlineMin > personnel[p].endMin ||
+          (rDone[i] > 0 && rDone[i] > personnel[p].endMin));
+      const overCap = pLoad[p] > personnel[p].maxLoad + 0.0001;
+      if (isFixed && (rLate[i] > 0 || overCap || pastEnd)) {
+        parts.push('LOCKED ASSIGNMENT CONFLICT');
+      }
       if (rLate[i] > 0) parts.push(`LATE +${rLate[i]} min`);
-      if (pLoad[p] > personnel[p].maxLoad + 0.0001) parts.push('OVER CAPACITY');
+      if (pastEnd && rLate[i] === 0) parts.push('PAST MAX_END_TIME');
+      if (overCap) parts.push('OVER CAPACITY');
       if (!prefOk(reports[i], personnel[p])) {
         parts.push('NON-PREF ROLE');
         nonPrefCount += 1;
@@ -1178,11 +1252,66 @@ export function recalculateWithOverrides(
   overrideReportId: string | null,
   newPersonCode: string | null,
   settings: SystemSettings,
-  matrix: MatrixSummary
+  matrix: MatrixSummary,
+  master?: MasterReport[],
+  personnelList?: PersonnelPosition[]
 ): GeneratedRun {
   const cfg = buildEffectiveConfig(settings, matrix.loadScaleApplied);
-  const reports = prevRun.reports;
-  const personnel = prevRun.personnel;
+
+  const posByCode = new Map<string, PersonnelPosition>();
+  if (personnelList) {
+    for (const pos of personnelList) {
+      posByCode.set(pos.code.trim().toUpperCase(), pos);
+    }
+  }
+
+  const personnel = prevRun.personnel.map((per) => {
+    const pos = posByCode.get(per.code.toUpperCase());
+    if (pos) {
+      const mx =
+        pos.maxLoadOverride !== null && pos.maxLoadOverride > 0
+          ? pos.maxLoadOverride
+          : getRoleDefaultMax(per.role, settings, cfg.loadScale);
+      return { ...per, maxLoad: mx };
+    }
+    return per;
+  });
+
+  const masterById = new Map<string, MasterReport>();
+  if (master) {
+    for (const m of master) {
+      masterById.set(m.id.trim().toUpperCase(), m);
+    }
+  }
+
+  const reports = prevRun.reports.map((r) => {
+    const mRow = matrix.byReportId[r.id.toUpperCase()];
+    const masterRow = masterById.get(r.id.toUpperCase());
+
+    let ld = r.loadVal;
+    let hardScore = r.hardScore;
+    let isHard = r.isHard;
+
+    if (cfg.loadHist && mRow) {
+      ld = mRow.appliedLoad;
+      hardScore = mRow.hardScore ?? 0;
+      isHard = mRow.hardFlag;
+    } else if (!cfg.loadHist && masterRow) {
+      ld = Number.isFinite(masterRow.load) && masterRow.load >= 0 ? masterRow.load : ld;
+      hardScore = 0;
+      isHard = false;
+    }
+
+    const fixedTo = masterRow ? masterRow.assignTo.trim().toUpperCase() : r.fixedTo;
+
+    return {
+      ...r,
+      loadVal: ld,
+      hardScore,
+      isHard,
+      fixedTo,
+    };
+  });
 
   const assign = reports.map((r) => {
     const rec = prevRun.assignments[r.id];
@@ -1195,10 +1324,26 @@ export function recalculateWithOverrides(
     return rec ? rec.type : 'AUTO';
   });
 
+  // Sync Assign To locks from MasterReport so changes in Assign To take effect immediately on Recalculate
+  for (let i = 0; i < reports.length; i += 1) {
+    const fixedTo = reports[i].fixedTo;
+    if (fixedTo) {
+      types[i] = 'FIXED';
+      assign[i] = personnel.findIndex((p) => p.code.toUpperCase() === fixedTo);
+    } else if (types[i] === 'FIXED') {
+      // Previously locked in MasterReport, now switched back to AUTO
+      types[i] = 'AUTO';
+      if (assign[i] < 0 || personnel[assign[i]]?.role === 'SPECIAL') {
+        const { bestIdx } = pickBestPerson(i, reports, personnel, assign, cfg);
+        assign[i] = bestIdx;
+      }
+    }
+  }
+
   if (overrideReportId !== null && newPersonCode !== null) {
     const rIdx = reports.findIndex((r) => r.id === overrideReportId);
     const pIdx = personnel.findIndex((p) => p.code === newPersonCode);
-    if (rIdx >= 0 && pIdx >= 0) {
+    if (rIdx >= 0 && pIdx >= 0 && types[rIdx] !== 'FIXED') {
       assign[rIdx] = pIdx;
       types[rIdx] = 'MANUAL';
     }
@@ -1273,10 +1418,8 @@ export function reoptimizeAssignments(
       if (types[i] === 'AUTO') {
         const { bestIdx } = pickBestPerson(i, reports, personnel, assign, cfg);
         assign[i] = bestIdx;
-        if (assign[i] < 0 && saveA[i] >= 0) {
-          if (isTimeEligible(saveA[i], i, reports, personnel, assign, cfg)) {
-            assign[i] = saveA[i];
-          }
+        if (assign[i] < 0 && saveA[i] >= 0 && personnel[saveA[i]]?.role !== 'SPECIAL') {
+          assign[i] = saveA[i];
         }
       }
     }

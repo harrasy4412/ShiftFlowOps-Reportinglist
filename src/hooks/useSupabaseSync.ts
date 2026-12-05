@@ -13,13 +13,15 @@ import {
   fetchCloudWorkspace,
   saveCloudWorkspace,
 } from '../lib/supabaseWorkspace';
-import type { PersistedWorkspace } from './useReportingStore';
+import { CURRENT_MASTER_REVISION, type PersistedWorkspace } from './useReportingStore';
 
 interface UseSupabaseSyncParams {
   state: PersistedWorkspace;
   replaceWorkspaceFromCloud: (payload: Partial<PersistedWorkspace>) => boolean;
   onNotify: (tone: 'info' | 'success' | 'warning', message: string) => void;
 }
+
+const BACKUP_PAUSED_STORAGE_KEY = 'shiftflow_backup_paused_v1';
 
 export function useSupabaseSync({
   state,
@@ -33,9 +35,19 @@ export function useSupabaseSync({
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastSyncedBy, setLastSyncedBy] = useState<string | null>(null);
+  const [isBackupPaused, setIsBackupPaused] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(BACKUP_PAUSED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  const isBackupPausedRef = useRef(isBackupPaused);
+  isBackupPausedRef.current = isBackupPaused;
 
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
@@ -153,7 +165,7 @@ export function useSupabaseSync({
           setLastSyncedAt(res.updatedAt || new Date().toISOString());
           setLastSyncedBy(actor);
           if (!silent) {
-            onNotify('success', 'Data berhasil disimpan ke database (Supabase).');
+            onNotify('success', 'Data berhasil disimpan ke database.');
           }
         } else if (res.tableMissing) {
           resaveQueuedRef.current = false;
@@ -166,10 +178,12 @@ export function useSupabaseSync({
           setSyncStatus('error');
           hasPendingSaveRef.current = true;
           setSyncMessage(res.message || 'Gagal menyimpan ke database.');
-          if (allowRetry) {
+          if (allowRetry && !isBackupPausedRef.current) {
             retryTimerRef.current = window.setTimeout(() => {
               retryTimerRef.current = null;
-              void pushToCloud(true, false);
+              if (!isBackupPausedRef.current) {
+                void pushToCloud(true, false);
+              }
             }, 3000);
           }
           if (!silent) {
@@ -225,7 +239,8 @@ export function useSupabaseSync({
         }
 
         if (res.status === 'found' && res.payload) {
-          skipNextAutoSaveRef.current = true;
+          const isUpgradingRevision = res.payload.masterRevision !== CURRENT_MASTER_REVISION;
+          skipNextAutoSaveRef.current = !isUpgradingRevision;
           const ok = replaceWorkspaceFromCloud(res.payload);
           if (ok) {
             setSyncStatus('synced');
@@ -233,7 +248,7 @@ export function useSupabaseSync({
             setLastSyncedBy(res.updatedBy || null);
             initialPullDoneRef.current = true;
             if (!silent) {
-              onNotify('success', 'Data berhasil dimuat dari database (Supabase).');
+              onNotify('success', 'Data berhasil dimuat dari database.');
             }
             return;
           }
@@ -337,12 +352,17 @@ export function useSupabaseSync({
 
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
 
     hasPendingSaveRef.current = true;
+    if (isBackupPaused) return;
+
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
-      void pushToCloud(true, true);
+      if (!isBackupPausedRef.current) {
+        void pushToCloud(true, true);
+      }
     }, 800);
 
     return () => {
@@ -351,20 +371,20 @@ export function useSupabaseSync({
         debounceTimerRef.current = null;
       }
     };
-  }, [state, isAuthenticated, session?.user?.id, syncStatus, pushToCloud]);
+  }, [state, isAuthenticated, isBackupPaused, session?.user?.id, syncStatus, pushToCloud]);
 
   // Periodic heartbeat / automatic retry for unsaved changes
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isBackupPaused) return;
 
     const intervalId = window.setInterval(() => {
-      if (hasPendingSaveRef.current || syncStatus === 'error') {
+      if (!isBackupPausedRef.current && (hasPendingSaveRef.current || syncStatus === 'error')) {
         void pushToCloud(true, false);
       }
     }, 15000);
 
     const handleOnlineOrFocus = () => {
-      if (hasPendingSaveRef.current || syncStatus === 'error') {
+      if (!isBackupPausedRef.current && (hasPendingSaveRef.current || syncStatus === 'error')) {
         void pushToCloud(true, false);
       }
     };
@@ -377,12 +397,16 @@ export function useSupabaseSync({
       window.removeEventListener('online', handleOnlineOrFocus);
       window.removeEventListener('focus', handleOnlineOrFocus);
     };
-  }, [isAuthenticated, syncStatus, pushToCloud]);
+  }, [isAuthenticated, isBackupPaused, syncStatus, pushToCloud]);
 
-  // Flush pending changes immediately on visibility hidden
+  // Flush pending changes immediately on visibility hidden (unless backup is paused)
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && hasPendingSaveRef.current) {
+      if (
+        document.visibilityState === 'hidden' &&
+        hasPendingSaveRef.current &&
+        !isBackupPausedRef.current
+      ) {
         clearTimers();
         void pushToCloud(true, false);
       }
@@ -392,6 +416,29 @@ export function useSupabaseSync({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [clearTimers, pushToCloud]);
+
+  const toggleBackupPaused = useCallback(() => {
+    setIsBackupPaused((prev) => {
+      const next = !prev;
+      isBackupPausedRef.current = next;
+      try {
+        if (next) localStorage.setItem(BACKUP_PAUSED_STORAGE_KEY, '1');
+        else localStorage.removeItem(BACKUP_PAUSED_STORAGE_KEY);
+      } catch {
+        // Ignore storage error
+      }
+      if (next) {
+        clearTimers();
+        onNotify('info', 'Backup otomatis ke database dijeda. Perubahan tetap tersimpan secara lokal.');
+      } else {
+        onNotify('success', 'Backup otomatis ke database dilanjutkan.');
+        if (hasPendingSaveRef.current || syncStatus === 'error') {
+          void pushToCloud(true, true);
+        }
+      }
+      return next;
+    });
+  }, [clearTimers, onNotify, syncStatus, pushToCloud]);
 
   const signIn = useCallback(
     async (
@@ -467,6 +514,8 @@ export function useSupabaseSync({
     syncMessage,
     lastSyncedAt,
     lastSyncedBy,
+    isBackupPaused,
+    toggleBackupPaused,
     signIn,
     pullFromCloud,
     pushToCloud,

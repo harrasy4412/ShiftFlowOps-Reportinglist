@@ -177,6 +177,9 @@ export function parseMasterReportTsv(raw: string): {
     const prioParsed = prioStr === '' ? NaN : Number.parseFloat(prioStr);
     const activeRaw = (r[13] || '').trim().toLowerCase();
 
+    const assignToRaw = collapseSpaces(r[10] || '');
+    const assignTo = assignToRaw.toUpperCase() === 'AUTO' ? '' : assignToRaw;
+
     reports.push({
       id,
       site,
@@ -188,7 +191,7 @@ export function parseMasterReportTsv(raw: string): {
       load: Number.isFinite(loadParsed) ? loadParsed : 1,
       preferredRole: collapseSpaces(r[8] || ''),
       rolePriority: Number.isFinite(prioParsed) ? prioParsed : null,
-      assignTo: collapseSpaces(r[10] || ''),
+      assignTo,
       remark: collapseSpaces(r[11] || ''),
       additionalNote: collapseSpaces(r[12] || ''),
       active: activeRaw === 'yes' || activeRaw === 'true' || activeRaw === '1',
@@ -209,45 +212,76 @@ export function parseHistoryTsv(
   const entries: HistoryEntry[] = [];
   let skipped = 0;
 
-  for (let i = 0; i < rows.length; i += 1) {
-    const r = rows[i];
-    const first = (r[0] || '').trim();
-    if (!first) continue;
-    if (i === 0 && first.toLowerCase() === 'date') {
-      continue;
+  let colMap: Record<string, number> | null = null;
+  let startIdx = 0;
+
+  if (rows.length > 0) {
+    const hdr = rows[0].map((c) => c.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+    const hasDate = hdr.includes('date');
+    const hasSiteOrSensor = hdr.includes('site') || hdr.includes('sensor') || hdr.includes('radar');
+    if (hasDate && hasSiteOrSensor) {
+      colMap = {};
+      hdr.forEach((name, idx) => {
+        if (name && colMap![name] === undefined) {
+          colMap![name] = idx;
+        }
+      });
+      startIdx = 1;
     }
+  }
+
+  const pick = (r: string[], keys: string[], fallbackPos: number): string => {
+    if (colMap) {
+      for (const k of keys) {
+        const idx = colMap[k];
+        if (idx !== undefined) return r[idx] || '';
+      }
+      return '';
+    }
+    return r[fallbackPos] || '';
+  };
+
+  for (let i = startIdx; i < rows.length; i += 1) {
+    const r = rows[i];
+    const first = pick(r, ['date'], 0).trim();
+    if (!first) continue;
+    if (first.toLowerCase() === 'date') continue;
 
     const date = normalizeDateDDMMYYYY(first);
-    const site = collapseSpaces(r[3] || '');
-    const sensor = collapseSpaces(r[4] || '');
+    const site = collapseSpaces(pick(r, ['site'], 3));
+    const sensor = collapseSpaces(pick(r, ['sensor', 'radar'], 4));
     if (!date || (!site && !sensor)) {
       skipped += 1;
       continue;
     }
 
-    const shiftRaw = (r[1] || '').trim().toLowerCase();
+    const shiftRaw = pick(r, ['shift'], 1).trim().toLowerCase();
     const shift: 'Day' | 'Night' = shiftRaw === 'night' ? 'Night' : 'Day';
-    const overrideStr = (r[7] || '').trim();
+    const overrideStr = pick(
+      r,
+      ['time_of_creation_min', 'time_min', 'time', 'min', 'duration_min'],
+      7
+    ).trim();
     const overrideNum = overrideStr === '' ? NaN : Number.parseFloat(overrideStr);
 
     entries.push({
       uid: `${uidPrefix}-${String(entries.length + 1).padStart(5, '0')}`,
       date,
       shift,
-      position: collapseSpaces(r[2] || ''),
+      position: collapseSpaces(pick(r, ['position', 'pos'], 2)),
       site,
       sensor,
-      start: normalizeTimeHHMM(r[5] || ''),
-      finished: normalizeTimeHHMM(r[6] || ''),
+      start: normalizeTimeHHMM(pick(r, ['start'], 5)),
+      finished: normalizeTimeHHMM(pick(r, ['finished', 'end'], 6)),
       timeOverrideMin:
         Number.isFinite(overrideNum) && overrideNum >= 0 ? overrideNum : null,
-      emailSent: normalizeTimeHHMM(r[8] || ''),
-      reportType: parseHistoryReportType(r[9] || ''),
-      status: parseHistoryStatus(r[10] || ''),
-      eventTrend: parseTrend(r[11] || ''),
-      connection: parseConnection(r[12] || ''),
-      difficulty: parseDifficulty(r[13] || ''),
-      remark: collapseSpaces(r[14] || ''),
+      emailSent: normalizeTimeHHMM(pick(r, ['email_sent', 'sent'], 8)),
+      reportType: parseHistoryReportType(pick(r, ['report_type', 'type', 'freq'], 9)),
+      status: parseHistoryStatus(pick(r, ['status'], 10)),
+      eventTrend: parseTrend(pick(r, ['event_trend', 'tarp'], 11)),
+      connection: parseConnection(pick(r, ['connection', 'conn'], 12)),
+      difficulty: parseDifficulty(pick(r, ['difficulty', 'diff'], 13)),
+      remark: collapseSpaces(pick(r, ['remark'], 14)),
     });
   }
 

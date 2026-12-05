@@ -124,12 +124,21 @@ export function hydrateWorkspaceFromCloud(
 ): Partial<PersistedWorkspace> {
   if (raw.historyMode === 'delta' && raw.historyDelta) {
     const seed = buildSeedHistory();
+    if (seed.length === 0) {
+      const upserts = Array.isArray(raw.historyDelta.upserts) ? raw.historyDelta.upserts : [];
+      return {
+        ...raw,
+        history: upserts.length > 0 ? upserts : undefined,
+      };
+    }
+
     const deleted = new Set(raw.historyDelta.deletedUids || []);
     const upsertMap = new Map<string, HistoryEntry>();
     const newEntries: HistoryEntry[] = [];
     const seedUids = new Set(seed.map((s) => s.uid));
 
     for (const item of raw.historyDelta.upserts || []) {
+      if (!item || typeof item !== 'object') continue;
       if (seedUids.has(item.uid)) {
         upsertMap.set(item.uid, item);
       } else {

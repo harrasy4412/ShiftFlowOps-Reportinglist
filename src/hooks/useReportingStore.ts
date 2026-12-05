@@ -77,8 +77,160 @@ function resolveDefaultSiteLanguage(site: string): SiteEmailConfig['language'] {
   return 'English';
 }
 
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asFiniteNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeMasterReports(raw: unknown): MasterReport[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MasterReport[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<MasterReport>;
+    const freq =
+      r.frequency === 'Daily' || r.frequency === 'Weekly' || r.frequency === 'Biweekly'
+        ? r.frequency
+        : 'Daily';
+    out.push({
+      id: asString(r.id, `R-${i + 1}`),
+      site: asString(r.site),
+      radar: asString(r.radar),
+      reportName: asString(r.reportName),
+      frequency: freq,
+      scheduleDetail: asString(r.scheduleDetail),
+      deadline: asString(r.deadline),
+      load: asFiniteNumber(r.load, 1),
+      preferredRole: asString(r.preferredRole),
+      rolePriority:
+        typeof r.rolePriority === 'number' && Number.isFinite(r.rolePriority)
+          ? r.rolePriority
+          : null,
+      assignTo: asString(r.assignTo),
+      remark: asString(r.remark),
+      additionalNote: asString(r.additionalNote),
+      active: r.active !== false,
+    });
+  }
+  return out;
+}
+
+function normalizePersonnelList(raw: unknown): PersonnelPosition[] {
+  if (!Array.isArray(raw)) return [];
+  const validRoles = new Set(['SHIFT', 'OD', 'HYBRID', 'MIDDAY', 'SPECIAL']);
+  const out: PersonnelPosition[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Partial<PersonnelPosition>;
+    const role = typeof p.type === 'string' && validRoles.has(p.type) ? p.type : 'SHIFT';
+    out.push({
+      code: asString(p.code),
+      positionName: asString(p.positionName),
+      group: asString(p.group),
+      type: role,
+      maxLoadOverride:
+        typeof p.maxLoadOverride === 'number' && Number.isFinite(p.maxLoadOverride)
+          ? p.maxLoadOverride
+          : null,
+      active: p.active !== false,
+      startTime: asString(p.startTime),
+      maxEndTime: asString(p.maxEndTime),
+      loadBias: asFiniteNumber(p.loadBias, 0),
+    });
+  }
+  return out;
+}
+
+function normalizeRosterList(raw: unknown): RosterEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RosterEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<RosterEntry>;
+    out.push({
+      code: asString(r.code),
+      dayName: asString(r.dayName),
+      nightName: asString(r.nightName),
+    });
+  }
+  return out;
+}
+
+function normalizeHistoryList(raw: unknown): HistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const h = item as Partial<HistoryEntry>;
+    const eventTrend =
+      h.eventTrend === 1 || h.eventTrend === 2 || h.eventTrend === 3 || h.eventTrend === 4
+        ? h.eventTrend
+        : 1;
+    const difficulty = h.difficulty === 1 || h.difficulty === 2 || h.difficulty === 3 ? h.difficulty : 1;
+    const connection =
+      h.connection === 'Poor' || h.connection === 'Fair' || h.connection === 'Good'
+        ? h.connection
+        : 'Good';
+    out.push({
+      uid: asString(h.uid, `H-${i + 1}`),
+      date: asString(h.date),
+      shift: h.shift === 'Night' ? 'Night' : 'Day',
+      position: asString(h.position),
+      site: asString(h.site),
+      sensor: asString(h.sensor),
+      start: asString(h.start),
+      finished: asString(h.finished),
+      timeOverrideMin:
+        typeof h.timeOverrideMin === 'number' && Number.isFinite(h.timeOverrideMin)
+          ? h.timeOverrideMin
+          : null,
+      emailSent: asString(h.emailSent),
+      reportType:
+        h.reportType === 'Daily' ||
+        h.reportType === 'Weekly' ||
+        h.reportType === 'Biweekly' ||
+        h.reportType === 'Others'
+          ? h.reportType
+          : '',
+      status: h.status === 'Unable' ? 'Unable' : 'Done',
+      eventTrend,
+      connection,
+      difficulty,
+      remark: asString(h.remark),
+    });
+  }
+  return out;
+}
+
+function normalizeEmailConfigList(raw: unknown): SiteEmailConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SiteEmailConfig[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Partial<SiteEmailConfig>;
+    const site = asString(c.site);
+    const language =
+      c.language === 'English' || c.language === 'Indonesia' || c.language === 'Chinese'
+        ? c.language
+        : resolveDefaultSiteLanguage(site);
+    out.push({
+      site,
+      sensor: asString(c.sensor),
+      language,
+      to: asString(c.to),
+      cc: asString(c.cc),
+    });
+  }
+  return out;
+}
+
 function upgradeUntouchedEmailDefaults(configs: SiteEmailConfig[]): SiteEmailConfig[] {
-  return configs.map((c) => {
+  return normalizeEmailConfigList(configs).map((c) => {
     if (isChineseSite(c.site) && c.language === 'English' && !c.to.trim() && !c.cc.trim()) {
       return { ...c, language: 'Chinese' };
     }
@@ -90,7 +242,7 @@ function buildDefaultEmailConfigs(master: MasterReport[]): SiteEmailConfig[] {
   const seen = new Set<string>();
   const configs: SiteEmailConfig[] = [];
   for (const r of master) {
-    const site = r.site.trim();
+    const site = asString(r.site).trim();
     if (!site) continue;
     const key = site.toLowerCase();
     if (seen.has(key)) continue;
@@ -116,7 +268,7 @@ function mergeEmailConfigsWithMaster(
   const seen = new Set(base.map((c) => c.site.trim().toLowerCase()));
   const merged = [...base];
   for (const r of master) {
-    const site = r.site.trim();
+    const site = asString(r.site).trim();
     if (!site) continue;
     const key = site.toLowerCase();
     if (seen.has(key)) continue;
@@ -130,6 +282,185 @@ function mergeEmailConfigsWithMaster(
     });
   }
   return merged.sort((a, b) => a.site.localeCompare(b.site));
+}
+
+function normalizeGeneratedRun(raw: unknown): GeneratedRun | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<GeneratedRun>;
+  const validRoles = new Set(['SHIFT', 'OD', 'HYBRID', 'MIDDAY', 'SPECIAL']);
+  const validSummaryRoles = new Set(['SHIFT', 'OD', 'HYBRID', 'MIDDAY']);
+
+  const reports = Array.isArray(r.reports)
+    ? r.reports
+        .filter((rep): rep is NonNullable<typeof rep> => Boolean(rep && typeof rep === 'object'))
+        .map((rep, idx) => ({
+          index: asFiniteNumber(rep.index, idx),
+          id: asString(rep.id, `R-${idx + 1}`),
+          site: asString(rep.site),
+          radar: asString(rep.radar),
+          reportName: asString(rep.reportName),
+          frequency:
+            rep.frequency === 'Daily' || rep.frequency === 'Weekly' || rep.frequency === 'Biweekly'
+              ? rep.frequency
+              : 'Daily',
+          deadlineMin: asFiniteNumber(rep.deadlineMin, 0),
+          loadVal: asFiniteNumber(rep.loadVal, 0),
+          prefTxt: asString(rep.prefTxt),
+          prefRole: asString(rep.prefRole),
+          prefWeight: asFiniteNumber(rep.prefWeight, 1),
+          fixedTo: asString(rep.fixedTo),
+          remark: asString(rep.remark),
+          additionalNote: asString(rep.additionalNote),
+          hardScore: asFiniteNumber(rep.hardScore, 0),
+          isHard: Boolean(rep.isHard),
+        }))
+    : [];
+
+  const personnel = Array.isArray(r.personnel)
+    ? r.personnel
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p === 'object'))
+        .map((p, idx) => ({
+          index: asFiniteNumber(p.index, idx),
+          code: asString(p.code),
+          displayName: asString(p.displayName, asString(p.code)),
+          rawName: asString(p.rawName),
+          positionName: asString(p.positionName),
+          group: asString(p.group),
+          role: typeof p.role === 'string' && validRoles.has(p.role) ? p.role : 'SHIFT',
+          maxLoad: asFiniteNumber(p.maxLoad, 0),
+          startMin: asFiniteNumber(p.startMin, 0),
+          endMin: asFiniteNumber(p.endMin, 0),
+          loadBias: asFiniteNumber(p.loadBias, 0),
+        }))
+    : [];
+
+  const assignments: GeneratedRun['assignments'] = {};
+  if (r.assignments && typeof r.assignments === 'object') {
+    for (const [key, val] of Object.entries(r.assignments)) {
+      if (!val || typeof val !== 'object') continue;
+      assignments[key] = {
+        reportId: asString(val.reportId, key),
+        personCode: asString(val.personCode),
+        personName: asString(val.personName),
+        type: val.type === 'MANUAL' || val.type === 'FIXED' ? val.type : 'AUTO',
+        score: asFiniteNumber(val.score, 0),
+        doneMin: asFiniteNumber(val.doneMin, 0),
+        lateMin: asFiniteNumber(val.lateMin, 0),
+        rowStatus: asString(val.rowStatus, 'OK'),
+      };
+    }
+  }
+
+  const normalizeWarnList = (arr: unknown): GeneratedRun['warnings'] =>
+    Array.isArray(arr)
+      ? arr
+          .filter((w): w is NonNullable<GeneratedRun['warnings'][number]> =>
+            Boolean(w && typeof w === 'object')
+          )
+          .map((w, idx) => ({
+            id: asFiniteNumber(w.id, idx + 1),
+            category:
+              w.category === 'CAPACITY' ||
+              w.category === 'DEADLINE' ||
+              w.category === 'ROLE' ||
+              w.category === 'STAFF'
+                ? w.category
+                : 'DATA',
+            severity:
+              w.severity === 'CRITICAL' || w.severity === 'WARNING' ? w.severity : 'INFO',
+            message: asString(w.message),
+            isStatic: Boolean(w.isStatic),
+          }))
+      : [];
+
+  const roleSummary: GeneratedRun['roleSummary'] = Array.isArray(r.roleSummary)
+    ? r.roleSummary
+        .filter((rs): rs is NonNullable<typeof rs> => Boolean(rs && typeof rs === 'object'))
+        .map((rs) => ({
+          role:
+            typeof rs.role === 'string' && validSummaryRoles.has(rs.role) ? rs.role : 'SHIFT',
+          people: asFiniteNumber(rs.people, 0),
+          capacity: asFiniteNumber(rs.capacity, 0),
+          assignedLoad: asFiniteNumber(rs.assignedLoad, 0),
+          utilization: asFiniteNumber(rs.utilization, 0),
+          status:
+            rs.status === 'OK' ||
+            rs.status === 'WARNING' ||
+            rs.status === 'CRITICAL' ||
+            rs.status === 'N/A'
+              ? rs.status
+              : 'OK',
+        }))
+    : [];
+
+  const personWorkloads: GeneratedRun['personWorkloads'] = Array.isArray(r.personWorkloads)
+    ? r.personWorkloads
+        .filter((pw): pw is NonNullable<typeof pw> => Boolean(pw && typeof pw === 'object'))
+        .map((pw) => ({
+          code: asString(pw.code),
+          displayName: asString(pw.displayName, asString(pw.code)),
+          rawName: asString(pw.rawName),
+          positionName: asString(pw.positionName),
+          group: asString(pw.group),
+          role: typeof pw.role === 'string' && validRoles.has(pw.role) ? pw.role : 'SHIFT',
+          maxLoad: asFiniteNumber(pw.maxLoad, 0),
+          assignedLoad: asFiniteNumber(pw.assignedLoad, 0),
+          utilization: asFiniteNumber(pw.utilization, 0),
+          early1Load: asFiniteNumber(pw.early1Load, 0),
+          early2Load: asFiniteNumber(pw.early2Load, 0),
+          reportCount: asFiniteNumber(pw.reportCount, 0),
+          lastDoneMin: asFiniteNumber(pw.lastDoneMin, 0),
+          status:
+            pw.status === 'WARNING' || pw.status === 'CRITICAL' ? pw.status : 'OK',
+        }))
+    : [];
+
+  return {
+    generatedAt: asString(r.generatedAt, new Date().toISOString()),
+    shiftDate: asString(r.shiftDate, new Date().toISOString().slice(0, 10)),
+    isNight: Boolean(r.isNight),
+    shiftTitle: r.isNight || r.shiftTitle === 'Nightshift' ? 'Nightshift' : 'Dayshift',
+    loadMode: r.loadMode === 'Manual' ? 'Manual' : 'History',
+    loadScale: asFiniteNumber(r.loadScale, 1),
+    effectiveMinPerLoad: asFiniteNumber(r.effectiveMinPerLoad, DEFAULT_SETTINGS.MINUTES_PER_LOAD),
+    cutoff1Min: asFiniteNumber(r.cutoff1Min, 0),
+    cutoff2Min: asFiniteNumber(r.cutoff2Min, 0),
+    totalObjective: asFiniteNumber(r.totalObjective, 0),
+    reports,
+    personnel,
+    assignments,
+    warnings: normalizeWarnList(r.warnings),
+    staticWarnings: normalizeWarnList(r.staticWarnings),
+    roleSummary,
+    personWorkloads,
+    totalReports: asFiniteNumber(r.totalReports, reports.length),
+    totalLoad: asFiniteNumber(r.totalLoad, 0),
+    highestLoad: {
+      value: asFiniteNumber(r.highestLoad?.value, 0),
+      name: asString(r.highestLoad?.name, '-'),
+    },
+    lowestLoad: {
+      value: asFiniteNumber(r.lowestLoad?.value, 0),
+      name: asString(r.lowestLoad?.name, '-'),
+    },
+    averageLoad: asFiniteNumber(r.averageLoad, 0),
+    deadlineWarnCount: asFiniteNumber(r.deadlineWarnCount, 0),
+    capacityWarnCount: asFiniteNumber(r.capacityWarnCount, 0),
+    nonPrefCount: asFiniteNumber(r.nonPrefCount, 0),
+    overallStatus:
+      r.overallStatus === 'WARNING' || r.overallStatus === 'CRITICAL' ? r.overallStatus : 'OK',
+    statusLine: asString(r.statusLine),
+  };
+}
+
+function normalizeRunsByShift(raw: unknown): Record<string, GeneratedRun> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, GeneratedRun> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const clean = normalizeGeneratedRun(val);
+    if (clean) out[key] = clean;
+  }
+  return out;
 }
 
 function withCachedRun(
@@ -207,23 +538,25 @@ function normalizeSystemSettings(
 function upgradeWorkspaceToCurrentMaster(
   parsed: Partial<PersistedWorkspace>
 ): PersistedWorkspace {
-  const personnel = Array.isArray(parsed.personnel) && parsed.personnel.length > 0
-    ? parsed.personnel
-    : SEED_PERSONNEL;
-  const roster = Array.isArray(parsed.roster) ? parsed.roster : SEED_ROSTER;
+  const normalizedPersonnel = normalizePersonnelList(parsed.personnel);
+  const personnel = normalizedPersonnel.length > 0 ? normalizedPersonnel : SEED_PERSONNEL;
+  const roster = Array.isArray(parsed.roster) ? normalizeRosterList(parsed.roster) : SEED_ROSTER;
   const seededHistory = buildSeedHistory();
   const history = seededHistory.length > 0
     ? seededHistory
     : Array.isArray(parsed.history)
-    ? parsed.history
+    ? normalizeHistoryList(parsed.history)
     : [];
   const matrixSettings = normalizeMatrixSettings(parsed.matrixSettings);
   const settings = normalizeSystemSettings(
     parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string },
     true
   );
-  const manualDate = parsed.manualDate || '';
-  const shiftSelection = parsed.shiftSelection || 'Auto';
+  const manualDate = asString(parsed.manualDate);
+  const shiftSelection =
+    parsed.shiftSelection === 'Day' || parsed.shiftSelection === 'Night'
+      ? parsed.shiftSelection
+      : 'Auto';
   const matrix = computeLoadMatrix(SEED_MASTER_REPORTS, history, matrixSettings, settings);
   const regeneratedRun = generateReportingList(
     manualDate,
@@ -261,24 +594,31 @@ function loadInitialState(): PersistedWorkspace {
         if (parsed.masterRevision !== CURRENT_MASTER_REVISION) {
           return upgradeWorkspaceToCurrentMaster(parsed);
         }
+        const master = normalizeMasterReports(parsed.master);
+        const personnel = normalizePersonnelList(parsed.personnel);
         return {
-          master: parsed.master,
-          personnel: parsed.personnel,
-          roster: Array.isArray(parsed.roster) ? parsed.roster : SEED_ROSTER,
-          history: Array.isArray(parsed.history) ? parsed.history : buildSeedHistory(),
+          master,
+          personnel,
+          roster: Array.isArray(parsed.roster) ? normalizeRosterList(parsed.roster) : SEED_ROSTER,
+          history: Array.isArray(parsed.history)
+            ? normalizeHistoryList(parsed.history)
+            : buildSeedHistory(),
           matrixSettings: normalizeMatrixSettings(parsed.matrixSettings),
           settings: normalizeSystemSettings(
             parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
           ),
-          manualDate: parsed.manualDate || '',
-          shiftSelection: parsed.shiftSelection || 'Auto',
-          lastRun: parsed.lastRun ?? null,
+          manualDate: asString(parsed.manualDate),
+          shiftSelection:
+            parsed.shiftSelection === 'Day' || parsed.shiftSelection === 'Night'
+              ? parsed.shiftSelection
+              : 'Auto',
+          lastRun: normalizeGeneratedRun(parsed.lastRun),
           queueByShift: normalizeQueueByShift(parsed.queueByShift),
-          runsByShift: parsed.runsByShift && typeof parsed.runsByShift === 'object' ? parsed.runsByShift : {},
+          runsByShift: normalizeRunsByShift(parsed.runsByShift),
           emailConfigs:
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
               ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
-              : buildDefaultEmailConfigs(parsed.master),
+              : buildDefaultEmailConfigs(master),
           masterRevision: CURRENT_MASTER_REVISION,
         };
       }
@@ -813,25 +1153,30 @@ export function useReportingStore() {
           notify('warning', 'Invalid backup JSON structure.');
           return;
         }
+        const master = normalizeMasterReports(parsed.master);
+        const personnel = normalizePersonnelList(parsed.personnel);
         setState({
-          master: parsed.master,
-          personnel: parsed.personnel,
-          roster: Array.isArray(parsed.roster) ? parsed.roster : [],
-          history: Array.isArray(parsed.history) ? parsed.history : [],
+          master,
+          personnel,
+          roster: normalizeRosterList(parsed.roster),
+          history: normalizeHistoryList(parsed.history),
           matrixSettings: normalizeMatrixSettings(parsed.matrixSettings),
           settings: normalizeSystemSettings(
             parsed.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
           ),
-          manualDate: parsed.manualDate || '',
-          shiftSelection: parsed.shiftSelection || 'Auto',
-          lastRun: parsed.lastRun ?? null,
+          manualDate: asString(parsed.manualDate),
+          shiftSelection:
+            parsed.shiftSelection === 'Day' || parsed.shiftSelection === 'Night'
+              ? parsed.shiftSelection
+              : 'Auto',
+          lastRun: normalizeGeneratedRun(parsed.lastRun),
           queueByShift: normalizeQueueByShift(parsed.queueByShift),
-          runsByShift: parsed.runsByShift && typeof parsed.runsByShift === 'object' ? parsed.runsByShift : {},
+          runsByShift: normalizeRunsByShift(parsed.runsByShift),
           emailConfigs:
             Array.isArray(parsed.emailConfigs) && parsed.emailConfigs.length > 0
               ? upgradeUntouchedEmailDefaults(parsed.emailConfigs)
-              : buildDefaultEmailConfigs(parsed.master),
-          masterRevision: parsed.masterRevision || CURRENT_MASTER_REVISION,
+              : buildDefaultEmailConfigs(master),
+          masterRevision: asString(parsed.masterRevision, CURRENT_MASTER_REVISION),
         });
         notify('success', 'Workspace backup restored.');
       } catch {
@@ -850,26 +1195,33 @@ export function useReportingStore() {
         setState(upgradeWorkspaceToCurrentMaster(payload));
         return true;
       }
-      setState({
-        master: payload.master,
-        personnel: payload.personnel,
-        roster: Array.isArray(payload.roster) ? payload.roster : [],
-        history: Array.isArray(payload.history) ? payload.history : [],
+      const master = normalizeMasterReports(payload.master);
+      const personnel = normalizePersonnelList(payload.personnel);
+      setState((prev) => ({
+        master,
+        personnel,
+        roster: normalizeRosterList(payload.roster),
+        history: Array.isArray(payload.history)
+          ? normalizeHistoryList(payload.history)
+          : prev.history,
         matrixSettings: normalizeMatrixSettings(payload.matrixSettings),
         settings: normalizeSystemSettings(
           payload.settings as Partial<SystemSettings> & { EARLY_CUTOFF_1?: string; EARLY_CUTOFF_2?: string }
         ),
-        manualDate: payload.manualDate || '',
-        shiftSelection: payload.shiftSelection || 'Auto',
-        lastRun: payload.lastRun ?? null,
+        manualDate: asString(payload.manualDate),
+        shiftSelection:
+          payload.shiftSelection === 'Day' || payload.shiftSelection === 'Night'
+            ? payload.shiftSelection
+            : 'Auto',
+        lastRun: normalizeGeneratedRun(payload.lastRun),
         queueByShift: normalizeQueueByShift(payload.queueByShift),
-        runsByShift: payload.runsByShift && typeof payload.runsByShift === 'object' ? payload.runsByShift : {},
+        runsByShift: normalizeRunsByShift(payload.runsByShift),
         emailConfigs:
           Array.isArray(payload.emailConfigs) && payload.emailConfigs.length > 0
             ? upgradeUntouchedEmailDefaults(payload.emailConfigs)
-            : buildDefaultEmailConfigs(payload.master),
+            : buildDefaultEmailConfigs(master),
         masterRevision: CURRENT_MASTER_REVISION,
-      });
+      }));
       return true;
     },
     []

@@ -206,7 +206,7 @@ export default function App() {
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            ShiftFlow Ops
+            iAssign
           </a>
         </div>
 

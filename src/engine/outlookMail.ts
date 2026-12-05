@@ -487,8 +487,8 @@ export async function createEmlDraftBlob(params: {
   htmlBody: string;
   files: File[];
 }): Promise<Blob> {
-  const mixedBoundary = `----=_ShiftFlow_Mixed_${Date.now()}`;
-  const altBoundary = `----=_ShiftFlow_Alt_${Date.now()}`;
+  const mixedBoundary = `----=_iAssign_Mixed_${Date.now()}`;
+  const altBoundary = `----=_iAssign_Alt_${Date.now()}`;
   const lines: string[] = [
     `Date: ${new Date().toUTCString()}`,
     `To: ${params.to.trim()}`,

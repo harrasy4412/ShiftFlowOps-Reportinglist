@@ -310,7 +310,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
         reportType,
         period: periodText.trim() || '[Period]',
         picName: picName.trim() || '[PIC Name]',
-        reason: unableReason,
+        reason: unableReason === 'Other' ? '[Other Reason]' : unableReason,
         language,
       }),
     [siteName, sensorNum, reportType, periodText, picName, unableReason, language]
@@ -539,6 +539,11 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
           ? 'Please complete all fields before sending unable notification.'
           : 'Please complete all fields (Report Type, Site, Sensor, Period, PIC) first.'
       );
+      return;
+    }
+
+    if (unableReason === 'Other') {
+      onNotify('warning', 'Silakan isi alasan Unable pada kolom Other terlebih dahulu.');
       return;
     }
 
@@ -1091,28 +1096,43 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Unable to Generate Reason (Optional)
                   </label>
-                  <select
-                    value={unableReason}
-                    onChange={(e) => setUnableReason(e.target.value)}
-                    className={`w-full rounded-md border px-3 py-2 text-xs focus:border-[#0F4C81] focus:outline-none ${
-                      isUnableMode
-                        ? 'border-amber-300 bg-amber-50/70 text-amber-900 font-semibold'
-                        : 'border-slate-300 bg-white text-slate-800'
-                    }`}
-                  >
-                    <option value="">-- Normal Report (Attach PDF) --</option>
-                    {OUTLOOK_UNABLE_REASONS.map((r) => (
-                      <option key={r} value={r}>
-                        Unable: {r}
-                      </option>
-                    ))}
-                    {unableReason &&
-                      !OUTLOOK_UNABLE_REASONS.includes(
-                        unableReason as (typeof OUTLOOK_UNABLE_REASONS)[number]
-                      ) && (
-                        <option value={unableReason}>Unable: {unableReason}</option>
-                      )}
-                  </select>
+                  {(() => {
+                    const isPreset = OUTLOOK_UNABLE_REASONS.includes(
+                      unableReason as (typeof OUTLOOK_UNABLE_REASONS)[number]
+                    );
+                    const isOtherMode = Boolean(unableReason) && !isPreset;
+                    return (
+                      <div className="space-y-1.5">
+                        <select
+                          value={isOtherMode ? 'Other' : unableReason}
+                          onChange={(e) => setUnableReason(e.target.value)}
+                          className={`w-full rounded-md border px-3 py-2 text-xs focus:border-[#0F4C81] focus:outline-none ${
+                            isUnableMode
+                              ? 'border-amber-300 bg-amber-50/70 text-amber-900 font-semibold'
+                              : 'border-slate-300 bg-white text-slate-800'
+                          }`}
+                        >
+                          <option value="">-- Normal Report (Attach PDF) --</option>
+                          {OUTLOOK_UNABLE_REASONS.map((r) => (
+                            <option key={r} value={r}>
+                              Unable: {r}
+                            </option>
+                          ))}
+                          <option value="Other">Unable: Other (isi manual)...</option>
+                        </select>
+                        {isOtherMode && (
+                          <input
+                            type="text"
+                            value={unableReason === 'Other' ? '' : unableReason}
+                            onChange={(e) => setUnableReason(e.target.value || 'Other')}
+                            placeholder="Isi alasan unable secara manual..."
+                            aria-label="Custom unable reason"
+                            className="w-full rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+                          />
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>

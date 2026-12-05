@@ -281,7 +281,12 @@ export const OBSERVED_TREND_OPTIONS = [
 
 export type ObservedTrendType = (typeof OBSERVED_TREND_OPTIONS)[number];
 
-export const UNABLE_REASON_OPTIONS = ['Link Down', 'Lost connection'] as const;
+export const UNABLE_REASON_OPTIONS = [
+  'Link Down',
+  'Lost connection',
+  'Insufficient Data',
+  'Other',
+] as const;
 
 export type UnableReasonType = (typeof UNABLE_REASON_OPTIONS)[number];
 
@@ -323,7 +328,7 @@ export interface ReportQueueEntry {
   endTime: string; // HH:MM edited manually by PIC
   done: boolean;
   observedTrend: ObservedTrendType[];
-  unableReason: UnableReasonType | '';
+  unableReason: string;
   sentTime: string; // HH:MM edited manually by PIC
   updatedAt?: string;
 }

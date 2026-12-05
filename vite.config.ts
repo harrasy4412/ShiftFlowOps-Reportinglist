@@ -23,7 +23,7 @@ function buildStaticHtml(hasCssFile: boolean): string {
     )
     .replace(
       '<script type="module" src="/src/main.tsx"></script>',
-      '<script defer src="./site-assets/shiftflow-app.js"></script>'
+      '<script defer src="./site-assets/iassign-app.js"></script>'
     );
   if (hasCssFile) {
     html = html.replace(
@@ -45,8 +45,8 @@ export default defineConfig(() => {
         input: path.resolve(rootDir, 'app.html'),
         output: {
           format: 'iife',
-          name: 'ShiftFlowOpsApp',
-          entryFileNames: 'site-assets/shiftflow-app.js',
+          name: 'iAssignApp',
+          entryFileNames: 'site-assets/iassign-app.js',
           chunkFileNames: 'site-assets/chunk-[name].js',
           assetFileNames: (assetInfo) => {
             if (assetInfo.name && assetInfo.name.endsWith('.css')) {
@@ -135,9 +135,11 @@ export default defineConfig(() => {
           const distSiteAssets = path.resolve(distDir, 'site-assets');
           const rootSiteAssets = path.resolve(rootDir, 'site-assets');
           fs.mkdirSync(rootSiteAssets, {recursive: true});
-          const legacyAppJs = path.resolve(rootSiteAssets, 'app.js');
-          if (fs.existsSync(legacyAppJs)) {
-            fs.rmSync(legacyAppJs, {force: true});
+          for (const legacyName of ['app.js', 'shiftflow-app.js']) {
+            const legacyPath = path.resolve(rootSiteAssets, legacyName);
+            if (fs.existsSync(legacyPath)) {
+              fs.rmSync(legacyPath, {force: true});
+            }
           }
           if (fs.existsSync(distSiteAssets)) {
             fs.cpSync(distSiteAssets, rootSiteAssets, {recursive: true, force: true});

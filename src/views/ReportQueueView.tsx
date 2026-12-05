@@ -9,9 +9,14 @@ import {
   QueueWorkStatus,
   ReportQueueEntry,
   UNABLE_REASON_OPTIONS,
-  UnableReasonType,
   normalizeObservedTrends,
 } from '../types/reporting';
+
+const PRESET_UNABLE_REASONS = new Set<string>([
+  'Link Down',
+  'Lost connection',
+  'Insufficient Data',
+]);
 
 interface ReportQueueViewProps {
   run: GeneratedRun | null;
@@ -879,28 +884,55 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
                       />
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
-                      <select
-                        value={entry.unableReason || ''}
-                        onChange={(e) =>
-                          onUpdateEntry(report.id, {
-                            unableReason: e.target.value as UnableReasonType | '',
-                          })
-                        }
-                        disabled={entry.done}
-                        aria-label={`Unable reason for ${report.id}`}
-                        className={`w-[144px] rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${
-                          entry.unableReason
-                            ? 'border-red-300 bg-red-50/70 font-semibold text-red-900'
-                            : 'border-slate-200 bg-white text-slate-600'
-                        }`}
-                      >
-                        <option value="">-- Reason --</option>
-                        {UNABLE_REASON_OPTIONS.map((reason) => (
-                          <option key={reason} value={reason}>
-                            {reason}
-                          </option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const rawReason = entry.unableReason || '';
+                        const isOther =
+                          rawReason === 'Other' ||
+                          (rawReason !== '' && !PRESET_UNABLE_REASONS.has(rawReason));
+                        const selectVal = isOther ? 'Other' : rawReason;
+                        return (
+                          <div className="space-y-1">
+                            <select
+                              value={selectVal}
+                              onChange={(e) =>
+                                onUpdateEntry(report.id, {
+                                  unableReason: e.target.value,
+                                })
+                              }
+                              disabled={entry.done}
+                              aria-label={`Unable reason for ${report.id}`}
+                              className={`w-[156px] rounded border px-2 py-1 text-xs focus:border-[#0F4C81] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 ${
+                                rawReason
+                                  ? 'border-red-300 bg-red-50/70 font-semibold text-red-900'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              <option value="">-- Reason --</option>
+                              {UNABLE_REASON_OPTIONS.map((reason) => (
+                                <option key={reason} value={reason}>
+                                  {reason}
+                                </option>
+                              ))}
+                            </select>
+                            {isOther && !entry.done && (
+                              <input
+                                type="text"
+                                value={rawReason === 'Other' ? '' : rawReason}
+                                onChange={(e) => {
+                                  const typed = e.target.value;
+                                  onUpdateEntry(report.id, {
+                                    status: 'Unable',
+                                    unableReason: typed.length > 0 ? typed : 'Other',
+                                  });
+                                }}
+                                placeholder="Isi alasan unable..."
+                                aria-label={`Custom unable reason for ${report.id}`}
+                                className="w-[156px] rounded border border-red-300 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
                       <div className="flex items-center gap-1">

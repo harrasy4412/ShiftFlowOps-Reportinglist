@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('ShiftFlow Ops UI Error:', error, info);
+    console.error('iAssign UI Error:', error, info);
   }
 
   handleReload = (): void => {

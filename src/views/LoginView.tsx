@@ -43,7 +43,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
       <div className="mx-auto w-full max-w-sm space-y-5">
         <div className="text-center space-y-1">
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-            ShiftFlow Ops
+            iAssign
           </h1>
           <p className="text-xs text-slate-500">
             Masuk dengan username dan password Anda.

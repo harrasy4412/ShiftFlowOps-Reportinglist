@@ -1,4 +1,4 @@
-# ShiftFlow Ops — Reporting List Automation
+# iAssign — Reporting List Automation
 
 Aplikasi web statis (100% client-side, tanpa backend) untuk otomasi pembagian jadwal reporting harian/malam, perhitungan Load Matrix berbasis History Log, dan ekspor file Excel (`.xlsx`).
 
@@ -6,11 +6,11 @@ File `index.html`, `404.html`, `.nojekyll`, dan folder `site-assets/` di root re
 
 ## Cara Publish Langsung dari Branch `main` (GitHub Pages)
 
-1. Upload / push seluruh file repository ini ke branch `main` di GitHub.
+1. Upload / push seluruh file repository ini ke branch `main` di GitHub (ubah nama repository menjadi `iAssign` di **Settings → General → Repository name** jika ingin link menjadi `/iAssign/`).
 2. Buka **Settings → Pages** di repository GitHub Anda.
 3. Pada **Build and deployment → Source**, pilih **Deploy from a branch**.
 4. Pilih Branch **`main`** dan folder **`/ (root)`**, lalu klik **Save**.
-5. Website otomatis aktif di `https://<username>.github.io/<nama-repository>/`.
+5. Website otomatis aktif di `https://<username>.github.io/iAssign/` (contoh: `https://harrasy4412.github.io/iAssign/`).
 
 ## Mengubah Kode & Regenerasi HTML Statis (Opsional)
 

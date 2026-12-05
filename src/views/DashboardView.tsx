@@ -92,6 +92,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const unableCounts: Record<string, number> = {
       'Link Down': 0,
       'Lost connection': 0,
+      'Insufficient Data': 0,
+      Other: 0,
       Unspecified: 0,
     };
 
@@ -148,8 +150,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       } else if (status === 'Unable') {
         unable += 1;
         if (picCode) perPicQueue[picCode].unable += 1;
-        const reason = q?.unableReason || 'Unspecified';
-        unableCounts[reason] = (unableCounts[reason] || 0) + 1;
+        const rawReason = (q?.unableReason || '').trim();
+        if (!rawReason) {
+          unableCounts.Unspecified = (unableCounts.Unspecified || 0) + 1;
+        } else if (
+          rawReason === 'Link Down' ||
+          rawReason === 'Lost connection' ||
+          rawReason === 'Insufficient Data'
+        ) {
+          unableCounts[rawReason] = (unableCounts[rawReason] || 0) + 1;
+        } else {
+          unableCounts.Other = (unableCounts.Other || 0) + 1;
+        }
       } else if (status === 'In Progress') {
         inProgress += 1;
         if (picCode) perPicQueue[picCode].inProgress += 1;
@@ -408,13 +420,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 : '0%'}
             </span>
           </div>
-          <div className="mt-1.5 text-xs text-slate-600">
-            <span className="font-mono-num">{queueAnalytics.unableCounts['Link Down'] || 0}</span> Link Down
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            <span className="font-mono-num">
-              {queueAnalytics.unableCounts['Lost connection'] || 0}
-            </span>{' '}
-            Lost connection
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600">
+            <span>
+              <span className="font-mono-num">{queueAnalytics.unableCounts['Link Down'] || 0}</span> Link Down
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <span className="font-mono-num">
+                {queueAnalytics.unableCounts['Lost connection'] || 0}
+              </span>{' '}
+              Lost connection
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <span className="font-mono-num">
+                {queueAnalytics.unableCounts['Insufficient Data'] || 0}
+              </span>{' '}
+              Insufficient Data
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <span className="font-mono-num">{queueAnalytics.unableCounts.Other || 0}</span> Other
+            </span>
           </div>
         </div>
 

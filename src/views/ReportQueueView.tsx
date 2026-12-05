@@ -1,14 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronDown, Clock, History, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  Calendar,
+  ChevronDown,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  History,
+  Play,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
 import { TopScrollContainer } from '../components/TopScrollContainer';
+import { exportPicHandoverToExcel } from '../engine/excelExport';
 import { durationMinutes, formatDisplayDate, minToText, parseTimeToMinutes } from '../engine/timeUtils';
 import {
   GeneratedRun,
   OBSERVED_TREND_OPTIONS,
   ObservedTrendType,
+  PoolReport,
   QueueWorkStatus,
   ReportQueueEntry,
   UNABLE_REASON_OPTIONS,
+  WorkingPerson,
   normalizeObservedTrends,
 } from '../types/reporting';
 
@@ -27,6 +40,18 @@ interface ReportQueueViewProps {
   onResetQueue: () => void;
   onSyncToHistory: () => void;
   onGenerate: () => void;
+  onNotify?: (tone: 'info' | 'success' | 'warning', message: string) => void;
+}
+
+interface PicHandoverGroup {
+  person: WorkingPerson;
+  reports: PoolReport[];
+  assignedLoad: number;
+  doneCount: number;
+  unableCount: number;
+  completedCount: number;
+  totalCount: number;
+  isReady: boolean;
 }
 
 type StatusFilter = 'ALL' | QueueWorkStatus;
@@ -288,6 +313,7 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
   onResetQueue,
   onSyncToHistory,
   onGenerate,
+  onNotify,
 }) => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [picFilter, setPicFilter] = useState<string>('ALL');
@@ -378,6 +404,97 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
       avgDurMin: durSamples > 0 ? Math.round(totalDurMin / durSamples) : null,
     };
   }, [items]);
+
+  const picHandoverGroups = useMemo<PicHandoverGroup[]>(() => {
+    if (!run) return [];
+    const workloadByCode = new Map(run.personWorkloads.map((pw) => [pw.code, pw.assignedLoad]));
+    const itemsByPic = new Map<string, typeof items>();
+    for (const item of items) {
+      if (!item.person) continue;
+      const list = itemsByPic.get(item.person.code);
+      if (list) list.push(item);
+      else itemsByPic.set(item.person.code, [item]);
+    }
+
+    const groups: PicHandoverGroup[] = [];
+    for (const person of run.personnel) {
+      const picItems = itemsByPic.get(person.code) || [];
+      if (picItems.length === 0) continue;
+
+      let doneCount = 0;
+      let unableCount = 0;
+      for (const { entry } of picItems) {
+        if (entry.status === 'Unable') unableCount += 1;
+        else if (entry.status === 'Done' || entry.done) doneCount += 1;
+      }
+      const completedCount = doneCount + unableCount;
+      const totalCount = picItems.length;
+      const fallbackLoad = picItems.reduce((sum, x) => sum + x.report.loadVal, 0);
+
+      groups.push({
+        person,
+        reports: picItems.map((x) => x.report),
+        assignedLoad: workloadByCode.get(person.code) ?? fallbackLoad,
+        doneCount,
+        unableCount,
+        completedCount,
+        totalCount,
+        isReady: totalCount > 0 && completedCount === totalCount,
+      });
+    }
+    return groups;
+  }, [run, items]);
+
+  const readyPicGroups = useMemo(
+    () => picHandoverGroups.filter((g) => g.isReady),
+    [picHandoverGroups]
+  );
+
+  const handleDownloadPicExcel = (group: PicHandoverGroup) => {
+    if (!run || !group.isReady) return;
+    try {
+      const filename = exportPicHandoverToExcel({
+        run,
+        person: group.person,
+        reports: group.reports,
+        queue,
+        assignedLoad: group.assignedLoad,
+      });
+      onNotify?.(
+        'success',
+        `Excel handover ${group.person.displayName} (${group.person.code}) berhasil didownload: ${filename}`
+      );
+    } catch (err) {
+      onNotify?.(
+        'warning',
+        err instanceof Error ? err.message : 'Gagal mengekspor Excel handover PIC.'
+      );
+    }
+  };
+
+  const handleDownloadAllReadyExcel = () => {
+    if (!run || readyPicGroups.length === 0) return;
+    try {
+      for (const group of readyPicGroups) {
+        exportPicHandoverToExcel({
+          run,
+          person: group.person,
+          reports: group.reports,
+          queue,
+          assignedLoad: group.assignedLoad,
+        });
+      }
+      onNotify?.(
+        'success',
+        `${readyPicGroups.length} file Excel handover PIC siap berhasil didownload.`
+      );
+    } catch (err) {
+      onNotify?.(
+        'warning',
+        err instanceof Error ? err.message : 'Gagal mengekspor Excel handover PIC.'
+      );
+    }
+  };
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -626,6 +743,105 @@ export const ReportQueueView: React.FC<ReportQueueViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Per-PIC Excel Handover Downloads */}
+      {picHandoverGroups.length > 0 && (
+        <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                <FileSpreadsheet className="h-4 w-4 text-[#0F4C81]" />
+                Excel Handover Per PIC
+              </h2>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                <span className="font-mono-num font-semibold text-slate-700">
+                  {readyPicGroups.length} / {picHandoverGroups.length}
+                </span>{' '}
+                PIC siap download (otomatis aktif setelah seluruh report PIC berstatus Done atau Unable).
+              </p>
+            </div>
+            {readyPicGroups.length >= 2 && (
+              <button
+                type="button"
+                onClick={handleDownloadAllReadyExcel}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start rounded-md bg-[#0F4C81] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0c3d68] sm:self-auto"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download All Ready ({readyPicGroups.length})
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 divide-y divide-slate-100 md:grid-cols-2 md:divide-x xl:grid-cols-3">
+            {picHandoverGroups.map((group) => {
+              const remaining = group.totalCount - group.completedCount;
+              return (
+                <div
+                  key={group.person.code}
+                  className={`flex items-center justify-between gap-3 px-4 py-3 ${
+                    group.isReady ? 'bg-emerald-50/25' : 'bg-white'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-slate-900">
+                      {group.person.displayName}
+                      <span className="ml-1.5 font-mono-num text-[11px] font-normal text-slate-500">
+                        · {group.person.code}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      <span
+                        className={`font-mono-num font-medium ${
+                          group.isReady ? 'text-emerald-700' : 'text-slate-700'
+                        }`}
+                      >
+                        {group.completedCount}/{group.totalCount} selesai
+                      </span>
+                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      <span className="font-mono-num">{group.assignedLoad.toFixed(2)} load</span>
+                      {group.unableCount > 0 && (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span className="font-mono-num text-red-700">
+                            {group.unableCount} unable
+                          </span>
+                        </>
+                      )}
+                      {!group.isReady && (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span className="font-mono-num text-amber-700">
+                            {remaining} tersisa
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!group.isReady}
+                    onClick={() => handleDownloadPicExcel(group)}
+                    title={
+                      group.isReady
+                        ? `Download Excel handover untuk ${group.person.displayName} (${group.person.code})`
+                        : `Selesaikan ${remaining} report lagi untuk mengaktifkan download Excel PIC ini`
+                    }
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      group.isReady
+                        ? 'bg-[#0F4C81] text-white hover:bg-[#0c3d68]'
+                        : 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Excel
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Filters Bar */}
       <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-3 lg:flex-row lg:items-center lg:justify-between">

@@ -475,6 +475,7 @@ export default function App() {
                 onResetQueue={resetCurrentQueue}
                 onSyncToHistory={syncQueueToHistory}
                 onGenerate={requestGenerate}
+                onNotify={notify}
               />
             )}
 

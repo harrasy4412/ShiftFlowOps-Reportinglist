@@ -167,13 +167,7 @@ export function formatPeriodDdmmyyyy(periodStr: string): string {
   return `${m[3]}${m[2]}${m[1]}`;
 }
 
-export function extractDateFromFileName(fileName: string): string | null {
-  const match = fileName.match(/\d{8}/);
-  if (!match) return null;
-  const digits = match[0];
-  const dd = parseInt(digits.slice(0, 2), 10);
-  const mm = parseInt(digits.slice(2, 4), 10);
-  const yyyy = parseInt(digits.slice(4, 8), 10);
+function buildValidatedIsoDate(yyyy: number, mm: number, dd: number): string | null {
   if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 1990 || yyyy > 2100) {
     return null;
   }
@@ -182,6 +176,50 @@ export function extractDateFromFileName(fileName: string): string | null {
     return null;
   }
   return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
+export function extractDateFromFileName(fileName: string): string | null {
+  // 1. Check 8 contiguous digits (ddmmyyyy primary, yyyymmdd fallback)
+  const digitMatches = fileName.match(/\d{8}/g) || [];
+  for (const digits of digitMatches) {
+    const ddFirst = buildValidatedIsoDate(
+      parseInt(digits.slice(4, 8), 10),
+      parseInt(digits.slice(2, 4), 10),
+      parseInt(digits.slice(0, 2), 10)
+    );
+    if (ddFirst) return ddFirst;
+
+    const yyyyFirst = buildValidatedIsoDate(
+      parseInt(digits.slice(0, 4), 10),
+      parseInt(digits.slice(4, 6), 10),
+      parseInt(digits.slice(6, 8), 10)
+    );
+    if (yyyyFirst) return yyyyFirst;
+  }
+
+  // 2. Check separated YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD
+  const ymdMatch = fileName.match(/(?:^|\D)(\d{4})[-_./](\d{2})[-_./](\d{2})(?:\D|$)/);
+  if (ymdMatch) {
+    const iso = buildValidatedIsoDate(
+      parseInt(ymdMatch[1], 10),
+      parseInt(ymdMatch[2], 10),
+      parseInt(ymdMatch[3], 10)
+    );
+    if (iso) return iso;
+  }
+
+  // 3. Check separated DD-MM-YYYY / DD_MM_YYYY / DD.MM.YYYY
+  const dmyMatch = fileName.match(/(?:^|\D)(\d{2})[-_./](\d{2})[-_./](\d{4})(?:\D|$)/);
+  if (dmyMatch) {
+    const iso = buildValidatedIsoDate(
+      parseInt(dmyMatch[3], 10),
+      parseInt(dmyMatch[2], 10),
+      parseInt(dmyMatch[1], 10)
+    );
+    if (iso) return iso;
+  }
+
+  return null;
 }
 
 export function parsePeriodDate(periodString: string): string | null {
@@ -215,13 +253,17 @@ export interface FileValidationResult {
   valid: boolean;
   isPdf: boolean;
   radarMatch: boolean;
+  dateMatch: boolean;
   expectedRadars: string[];
   matchedRadars: string[];
+  fileDateISO: string | null;
+  periodDateISO: string | null;
 }
 
 export function validateAttachmentFileName(
   fileName: string,
-  sensorNum: string
+  sensorNum: string,
+  periodString = ''
 ): FileValidationResult {
   const lower = fileName.toLowerCase();
   const compactLower = lower.replace(/[\s_-]+/g, '');
@@ -236,12 +278,20 @@ export function validateAttachmentFileName(
 
   const radarMatch = expectedRadars.length > 0 ? matchedRadars.length > 0 : true;
 
+  const fileDateISO = extractDateFromFileName(fileName);
+  const periodDateISO = parsePeriodDate(periodString);
+  const dateMatch =
+    periodDateISO !== null && fileDateISO !== null && fileDateISO === periodDateISO;
+
   return {
-    valid: isPdf && radarMatch,
+    valid: isPdf && radarMatch && dateMatch,
     isPdf,
     radarMatch,
+    dateMatch,
     expectedRadars,
     matchedRadars,
+    fileDateISO,
+    periodDateISO,
   };
 }
 

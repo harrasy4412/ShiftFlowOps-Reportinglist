@@ -30,6 +30,7 @@ import {
   buildOutlookWebHref,
   createEmlDraftBlob,
   formatIsoToPeriodText,
+  formatPeriodDdmmyyyy,
   splitListItems,
   triggerFileDownload,
   validateAttachmentFileName,
@@ -325,15 +326,16 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
     }
   }, [generatedTemplate, manualOverrideEmail]);
 
-  // Re-evaluate attached PDFs whenever sensorNum changes
+  // Re-evaluate attached PDFs whenever sensorNum or period changes
   useEffect(() => {
+    const effectivePeriod = periodText.trim() || periodIso;
     setAttachedPdfs((prev) =>
       prev.map((item) => ({
         ...item,
-        validation: validateAttachmentFileName(item.file.name, sensorNum),
+        validation: validateAttachmentFileName(item.file.name, sensorNum, effectivePeriod),
       }))
     );
-  }, [sensorNum]);
+  }, [sensorNum, periodText, periodIso]);
 
   const handleSiteChange = (nextSite: string) => {
     setSiteName(nextSite);
@@ -472,8 +474,9 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
     const accepted: AttachedPdfItem[] = [];
     const rejected: RejectedPdfItem[] = [];
 
+    const effectivePeriod = periodText.trim() || periodIso;
     for (const file of files) {
-      const validation = validateAttachmentFileName(file.name, sensorNum);
+      const validation = validateAttachmentFileName(file.name, sensorNum, effectivePeriod);
       if (!validation.isPdf) {
         rejected.push({ name: file.name, validation });
         continue;
@@ -1179,7 +1182,7 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                     Attach PDF Report File(s) ({attachedPdfs.length})
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Checks PDF filename contains at least one selected Radar name (separate files per radar supported).
+                    Checks PDF filename contains at least one selected Radar name and date matching Period (separate files per radar supported).
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -1243,9 +1246,13 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                   Click or drop PDF report file(s) here
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  Any PDF filename containing at least one radar name (e.g.{' '}
+                  PDF filename must include at least one radar name (e.g.{' '}
                   <span className="font-mono-num">
                     {splitListItems(sensorNum)[0] || 'SSR1003XT'}
+                  </span>
+                  ) &amp; date (
+                  <span className="font-mono-num">
+                    {formatPeriodDdmmyyyy(periodText || periodIso) || 'DDMMYYYY'}
                   </span>
                   )
                 </p>
@@ -1284,6 +1291,14 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                                 : 'OK'
                               : `Mismatch (expected ${item.validation.expectedRadars.join(' / ') || '-'})`}
                           </span>
+                          <span className={item.validation.dateMatch ? 'text-emerald-700' : 'text-amber-700'}>
+                            Date:{' '}
+                            {item.validation.dateMatch
+                              ? `OK (${item.validation.fileDateISO})`
+                              : item.validation.fileDateISO
+                              ? `Mismatch (${item.validation.fileDateISO} != ${item.validation.periodDateISO || '-'})`
+                              : `Missing (expected ${item.validation.periodDateISO || '-'})`}
+                          </span>
                         </div>
                       </div>
                       <button
@@ -1310,9 +1325,14 @@ export const OutlookCompilerView: React.FC<OutlookCompilerViewProps> = ({
                     <div key={rej.name} className="border-t border-red-200/70 pt-1.5 text-[11px]">
                       <div className="font-semibold">{rej.name}</div>
                       <div className="mt-0.5 text-red-800">
-                        Required: PDF ({String(rej.validation.isPdf)}), at least one Radar from &ldquo;
+                        Required: PDF ({String(rej.validation.isPdf)}), Radar from &ldquo;
                         {rej.validation.expectedRadars.join(', ') || sensorNum || '-'}&rdquo; (
-                        {rej.validation.radarMatch ? 'OK' : 'not found in filename'}).
+                        {rej.validation.radarMatch ? 'OK' : 'not found'}), Date{' '}
+                        {rej.validation.periodDateISO || '(unparsed)'} (
+                        {rej.validation.fileDateISO
+                          ? `found ${rej.validation.fileDateISO}`
+                          : 'not found in filename'}
+                        ).
                       </div>
                     </div>
                   ))}

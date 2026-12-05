@@ -1,6 +1,19 @@
 import type { CellObject, CellStyle, Range, WorkBook, WorkSheet } from 'xlsx-js-style';
-import { GeneratedRun, RoleType } from '../types/reporting';
-import { engDateFull, minToShortText, minToText } from './timeUtils';
+import {
+  GeneratedRun,
+  PoolReport,
+  ReportQueueEntry,
+  RoleType,
+  WorkingPerson,
+  normalizeObservedTrends,
+} from '../types/reporting';
+import {
+  durationMinutes,
+  engDateFull,
+  minToShortText,
+  minToText,
+  parseISODate,
+} from './timeUtils';
 
 interface XlsxRuntime {
   utils: {
@@ -484,4 +497,443 @@ export function exportDistributionListToExcel(run: GeneratedRun): void {
 
   const filename = `Distribution_List_${run.shiftTitle}_${run.shiftDate}.xlsx`;
   XLSX.writeFile(wb, filename);
+}
+
+export interface PicHandoverExportInput {
+  run: GeneratedRun;
+  person: WorkingPerson;
+  reports: PoolReport[];
+  queue: Record<string, ReportQueueEntry>;
+  assignedLoad: number;
+}
+
+function formatHandoverDate(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const d = parseISODate(iso);
+  const mn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${String(d.getDate()).padStart(2, '0')}-${mn[d.getMonth()]}-${d.getFullYear()}`;
+}
+
+function formatClockWithSeconds(timeStr: string): string {
+  const trimmed = (timeStr || '').trim();
+  if (!trimmed) return '-';
+  const secMatch = trimmed.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (secMatch) {
+    return `${secMatch[1].padStart(2, '0')}:${secMatch[2]}:${secMatch[3]}`;
+  }
+  const hmMatch = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (hmMatch) {
+    return `${hmMatch[1].padStart(2, '0')}:${hmMatch[2]}:00`;
+  }
+  return trimmed;
+}
+
+function formatDurationWithSeconds(startStr: string, endStr: string): string {
+  const mins = durationMinutes(startStr, endStr);
+  if (mins === null) return '-';
+  const hh = Math.floor(mins / 60);
+  const mm = mins % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00`;
+}
+
+export function exportPicHandoverToExcel(input: PicHandoverExportInput): string {
+  const { run, person, reports, queue, assignedLoad } = input;
+  const XLSX = getXlsx();
+  const wb = XLSX.utils.book_new();
+  const ws: WorkSheet = {};
+  const merges: Range[] = [];
+  const rowHeights: Array<{ hpt: number }> = [];
+
+  const sortedReports = [...reports].sort((a, b) => {
+    if (a.deadlineMin !== b.deadlineMin) return a.deadlineMin - b.deadlineMin;
+    return a.id.localeCompare(b.id, undefined, { numeric: true });
+  });
+
+  const getEntry = (reportId: string): ReportQueueEntry => {
+    const raw = queue[reportId];
+    return raw
+      ? {
+          ...raw,
+          observedTrend: normalizeObservedTrends(raw.observedTrend),
+        }
+      : {
+          reportId,
+          status: 'Not Started',
+          shiftOverride: '',
+          startTime: '',
+          endTime: '',
+          done: false,
+          observedTrend: [],
+          unableReason: '',
+          sentTime: '',
+        };
+  };
+
+  let dailyCount = 0;
+  let weeklyCount = 0;
+  let othersCount = 0;
+  let doneCount = 0;
+  let unableCount = 0;
+
+  for (const rep of sortedReports) {
+    if (rep.frequency === 'Daily') dailyCount += 1;
+    else if (rep.frequency === 'Weekly') weeklyCount += 1;
+    else othersCount += 1;
+
+    const entry = getEntry(rep.id);
+    if (entry.status === 'Unable') unableCount += 1;
+    else if (entry.status === 'Done' || entry.done) doneCount += 1;
+  }
+
+  const totalReports = sortedReports.length;
+
+  // Row 0: Navy Title Banner across A0:K0 (cols 0..10)
+  const bannerLeftStyle = makeStyle({
+    bg: '002060',
+    fg: 'FFFFFF',
+    bold: true,
+    sz: 13,
+    align: 'left',
+    border: false,
+  });
+  const bannerCenterStyle = makeStyle({
+    bg: '002060',
+    fg: 'FFFFFF',
+    bold: true,
+    sz: 14,
+    align: 'center',
+    wrap: true,
+    border: false,
+  });
+  const bannerRightStyle = makeStyle({
+    bg: '002060',
+    fg: 'FFFFFF',
+    bold: true,
+    sz: 13,
+    align: 'right',
+    border: false,
+  });
+
+  styleRange(ws, 0, 0, 0, 2, bannerLeftStyle, 'ORICA Digital Solutions');
+  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } });
+
+  styleRange(ws, 0, 3, 0, 7, bannerCenterStyle, 'DAILY/ WEEKLY\nREPORTING HANDOVER');
+  merges.push({ s: { r: 0, c: 3 }, e: { r: 0, c: 7 } });
+
+  styleRange(ws, 0, 8, 0, 10, bannerRightStyle, 'GEOSOLUTIONS');
+  merges.push({ s: { r: 0, c: 8 }, e: { r: 0, c: 10 } });
+  rowHeights[0] = { hpt: 44 };
+
+  // Row 1: Spacer
+  rowHeights[1] = { hpt: 8 };
+
+  // Row 2: Block Headers (GENERAL INFORMATION | spacer | SUMMARY | VALID DATA)
+  const cyanHeaderLeftStyle: CellStyle = {
+    ...makeStyle({
+      bg: '00B0F0',
+      fg: 'FFFFFF',
+      bold: true,
+      sz: 12,
+      align: 'left',
+      border: false,
+    }),
+    border: { bottom: THIN_BLACK },
+  };
+  const cyanHeaderCenterStyle: CellStyle = {
+    ...makeStyle({
+      bg: '00B0F0',
+      fg: 'FFFFFF',
+      bold: true,
+      sz: 12,
+      align: 'center',
+      border: false,
+    }),
+    border: { bottom: THIN_BLACK },
+  };
+  const greenValidHeaderStyle: CellStyle = {
+    ...makeStyle({
+      bg: '00B050',
+      fg: '000000',
+      bold: true,
+      sz: 10,
+      align: 'center',
+      border: false,
+    }),
+    border: { bottom: THIN_BLACK },
+  };
+
+  styleRange(ws, 2, 0, 2, 4, cyanHeaderLeftStyle, 'GENERAL INFORMATION');
+  merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 4 } });
+
+  styleRange(ws, 2, 6, 2, 7, cyanHeaderCenterStyle, 'SUMMARY');
+  merges.push({ s: { r: 2, c: 6 }, e: { r: 2, c: 7 } });
+
+  styleRange(ws, 2, 8, 2, 10, greenValidHeaderStyle, 'VALID DATA');
+  merges.push({ s: { r: 2, c: 8 }, e: { r: 2, c: 10 } });
+  rowHeights[2] = { hpt: 26 };
+
+  // Rows 3..7 Left: GENERAL INFORMATION rows
+  const infoWhiteBoldStyle = makeStyle({
+    bg: 'FFFFFF',
+    fg: '000000',
+    bold: true,
+    sz: 9,
+    align: 'center',
+    border: true,
+  });
+  const infoGrayBoldStyle = makeStyle({
+    bg: 'D9D9D9',
+    fg: '000000',
+    bold: true,
+    sz: 9,
+    align: 'center',
+    border: true,
+  });
+  const infoGrayNormalStyle = makeStyle({
+    bg: 'D9D9D9',
+    fg: '000000',
+    bold: false,
+    sz: 9,
+    align: 'center',
+    border: true,
+  });
+
+  // Row 3: Date | DD-MMM-YYYY | Dayshift/Nightshift
+  styleRange(ws, 3, 0, 3, 1, infoWhiteBoldStyle, 'Date');
+  merges.push({ s: { r: 3, c: 0 }, e: { r: 3, c: 1 } });
+  styleRange(ws, 3, 2, 3, 3, infoGrayNormalStyle, formatHandoverDate(run.shiftDate));
+  merges.push({ s: { r: 3, c: 2 }, e: { r: 3, c: 3 } });
+  setCell(ws, 3, 4, run.shiftTitle, infoGrayNormalStyle);
+
+  // Row 4: PIC Role | Code
+  styleRange(ws, 4, 0, 4, 1, infoGrayBoldStyle, 'PIC Role');
+  merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 1 } });
+  styleRange(ws, 4, 2, 4, 4, infoGrayBoldStyle, person.code);
+  merges.push({ s: { r: 4, c: 2 }, e: { r: 4, c: 4 } });
+
+  // Row 5: PIC Name | Name
+  styleRange(ws, 5, 0, 5, 1, infoGrayBoldStyle, 'PIC Name');
+  merges.push({ s: { r: 5, c: 0 }, e: { r: 5, c: 1 } });
+  styleRange(ws, 5, 2, 5, 4, infoGrayNormalStyle, person.rawName || person.displayName);
+  merges.push({ s: { r: 5, c: 2 }, e: { r: 5, c: 4 } });
+
+  // Row 6: Number of Load | Assigned Load
+  styleRange(ws, 6, 0, 6, 1, infoGrayBoldStyle, 'Number of Load');
+  merges.push({ s: { r: 6, c: 0 }, e: { r: 6, c: 1 } });
+  styleRange(ws, 6, 2, 6, 4, infoGrayNormalStyle, Number(assignedLoad.toFixed(2)));
+  merges.push({ s: { r: 6, c: 2 }, e: { r: 6, c: 4 } });
+
+  // Row 7: Number of Report | Report Count
+  styleRange(ws, 7, 0, 7, 1, infoGrayBoldStyle, 'Number of Report');
+  merges.push({ s: { r: 7, c: 0 }, e: { r: 7, c: 1 } });
+  styleRange(ws, 7, 2, 7, 4, infoGrayNormalStyle, totalReports);
+  merges.push({ s: { r: 7, c: 2 }, e: { r: 7, c: 4 } });
+
+  // Subtle cyan accent rule under General Information (Row 8 bottom border)
+  const cyanRuleStyle: CellStyle = {
+    font: { name: 'Arial', sz: 9, color: { rgb: '000000' } },
+    border: { bottom: { style: 'medium', color: { rgb: '00B0F0' } } },
+  };
+  styleRange(ws, 8, 0, 8, 4, cyanRuleStyle, '');
+
+  // Rows 3..8 Right: SUMMARY rows
+  const summaryRowStyle = makeStyle({
+    bg: 'FFFFFF',
+    fg: '000000',
+    bold: false,
+    sz: 9,
+    align: 'center',
+    border: true,
+  });
+  const summaryRows: Array<[string, number]> = [
+    ['NUMBER OF REPORT', totalReports],
+    ['DAILY REPORT', dailyCount],
+    ['WEEKLY REPORT', weeklyCount],
+    ['OTHERS', othersCount],
+    ['DONE', doneCount],
+    ['UNABLE TO GENERATE', unableCount],
+  ];
+  summaryRows.forEach(([label, count], offset) => {
+    const r = 3 + offset;
+    styleRange(ws, r, 6, r, 7, summaryRowStyle, label);
+    merges.push({ s: { r, c: 6 }, e: { r, c: 7 } });
+    styleRange(ws, r, 8, r, 10, summaryRowStyle, count);
+    merges.push({ s: { r, c: 8 }, e: { r, c: 10 } });
+    rowHeights[r] = { hpt: 20 };
+  });
+
+  // Row 9: Spacer before Main Table
+  rowHeights[9] = { hpt: 8 };
+
+  // Row 10: Main Table Header
+  const tableHeadStyle = makeStyle({
+    bg: '002060',
+    fg: 'FFFFFF',
+    bold: true,
+    sz: 9.5,
+    align: 'center',
+    wrap: true,
+    border: true,
+  });
+  const tableHeaders = [
+    'No',
+    'PIC',
+    'Site',
+    '',
+    'Start',
+    'Finished',
+    'Time of Creating Report',
+    'Sending Email',
+    'Report Type',
+    'Status',
+    'Remark',
+  ];
+  tableHeaders.forEach((h, colIdx) => {
+    setCell(ws, 10, colIdx, h, tableHeadStyle);
+  });
+  rowHeights[10] = { hpt: 34 };
+
+  // Row 11: PIC Group Banner across A11:K11
+  const picGroupBarStyle = makeStyle({
+    bg: '00B0F0',
+    fg: 'FFFFFF',
+    bold: true,
+    sz: 12,
+    align: 'center',
+    border: true,
+  });
+  styleRange(ws, 11, 0, 11, 10, picGroupBarStyle, person.code);
+  merges.push({ s: { r: 11, c: 0 }, e: { r: 11, c: 10 } });
+  rowHeights[11] = { hpt: 24 };
+
+  // Rows 12..: Data Rows
+  const dataWhiteStyle = makeStyle({
+    bg: 'FFFFFF',
+    fg: '000000',
+    sz: 9,
+    align: 'center',
+    wrap: true,
+    border: true,
+  });
+  const dataGreenTimeStyle = makeStyle({
+    bg: '008000',
+    fg: '000000',
+    sz: 9,
+    align: 'center',
+    border: true,
+  });
+  const dataRemarkStyle = makeStyle({
+    bg: 'FFFFFF',
+    fg: '000000',
+    bold: true,
+    sz: 9,
+    align: 'center',
+    wrap: true,
+    border: true,
+  });
+  const dataUnableStyle = makeStyle({
+    bg: 'FCE4D6',
+    fg: '9C0006',
+    bold: true,
+    sz: 9,
+    align: 'center',
+    wrap: true,
+    border: true,
+  });
+  const dataUnableCellStyle = makeStyle({
+    bg: 'FCE4D6',
+    fg: '9C0006',
+    sz: 9,
+    align: 'center',
+    wrap: true,
+    border: true,
+  });
+
+  let curRow = 12;
+  sortedReports.forEach((rep, idx) => {
+    const entry = getEntry(rep.id);
+    const isUnable = entry.status === 'Unable';
+    const startText = formatClockWithSeconds(entry.startTime);
+    const endText = formatClockWithSeconds(entry.endTime);
+    const durText = formatDurationWithSeconds(entry.startTime, entry.endTime);
+    const sentText = formatClockWithSeconds(entry.sentTime);
+    const reportTypeLabel = `${rep.frequency} Report`;
+    const statusLabel = isUnable ? 'Unable' : 'Done';
+    const remarkText = isUnable
+      ? entry.unableReason && entry.unableReason.trim()
+        ? `Unable (${entry.unableReason.trim()})`
+        : 'Unable to generate'
+      : entry.observedTrend.length > 0
+      ? entry.observedTrend.join(', ')
+      : rep.reportName || '-';
+
+    setCell(ws, curRow, 0, idx + 1, dataWhiteStyle);
+    setCell(ws, curRow, 1, person.code, dataWhiteStyle);
+    setCell(ws, curRow, 2, rep.site, dataWhiteStyle);
+    setCell(ws, curRow, 3, rep.radar, dataWhiteStyle);
+    setCell(
+      ws,
+      curRow,
+      4,
+      startText,
+      isUnable ? dataUnableCellStyle : startText !== '-' ? dataGreenTimeStyle : dataWhiteStyle
+    );
+    setCell(
+      ws,
+      curRow,
+      5,
+      endText,
+      isUnable ? dataUnableCellStyle : endText !== '-' ? dataGreenTimeStyle : dataWhiteStyle
+    );
+    setCell(ws, curRow, 6, durText, dataWhiteStyle);
+    setCell(
+      ws,
+      curRow,
+      7,
+      sentText,
+      isUnable ? dataUnableCellStyle : sentText !== '-' ? dataGreenTimeStyle : dataWhiteStyle
+    );
+    setCell(ws, curRow, 8, reportTypeLabel, dataWhiteStyle);
+    setCell(ws, curRow, 9, statusLabel, isUnable ? dataUnableStyle : dataWhiteStyle);
+    setCell(ws, curRow, 10, remarkText, isUnable ? dataUnableStyle : dataRemarkStyle);
+
+    const maxLines = Math.max(
+      estimateLines(rep.site, 28),
+      estimateLines(remarkText, 48)
+    );
+    rowHeights[curRow] = { hpt: Math.max(24, maxLines * 14 + 8) };
+    curRow += 1;
+  });
+
+  ws['!ref'] = XLSX.utils.encode_range({
+    s: { r: 0, c: 0 },
+    e: { r: Math.max(curRow - 1, 11), c: 10 },
+  });
+  ws['!merges'] = merges;
+  ws['!rows'] = rowHeights;
+  ws['!cols'] = [
+    { wch: 5.5 },
+    { wch: 11 },
+    { wch: 28 },
+    { wch: 15 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 17 },
+    { wch: 12 },
+    { wch: 48 },
+  ];
+  ws['!views'] = [{ showGridLines: false }];
+
+  const sheetName = `${person.code} Handover`.slice(0, 31);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+  const safeName = (person.rawName || person.displayName || 'PIC')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_|_$/g, '');
+  const filename = `Handover_${person.code}_${safeName || 'PIC'}_${run.shiftTitle}_${run.shiftDate}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  return filename;
 }

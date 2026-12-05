@@ -45,13 +45,36 @@ const IND_MONTHS = [
   'Desember',
 ];
 
-export function translateReportType(rpt: string): string {
-  const parts = rpt
-    .split(',')
-    .map((p) => p.trim())
+export function splitListItems(raw: string): string[] {
+  return raw
+    .split(/\s*[,;]+\s*|\s+&\s+|\s+(?:and|dan)\s+/i)
+    .map((s) => s.trim())
     .filter(Boolean);
+}
+
+export function formatNaturalList(
+  raw: string,
+  conjunction: 'and' | 'dan' | 'zh'
+): string {
+  const items = splitListItems(raw);
+  if (items.length === 0) return raw.trim();
+  if (items.length === 1) return items[0];
+  if (conjunction === 'zh') {
+    if (items.length === 2) return `${items[0]}及${items[1]}`;
+    return `${items.slice(0, -1).join('、')}及${items[items.length - 1]}`;
+  }
+  const word = conjunction === 'dan' ? 'dan' : 'and';
+  if (items.length === 2) return `${items[0]} ${word} ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, ${word} ${items[items.length - 1]}`;
+}
+
+export function translateReportType(rpt: string): string {
+  const parts = splitListItems(rpt);
   if (parts.length > 1) {
-    return parts.map((p) => translateReportType(p)).join(', ');
+    return formatNaturalList(
+      parts.map((p) => translateReportType(p)).join(', '),
+      'dan'
+    );
   }
   switch (rpt.trim()) {
     case 'Daily Report':
@@ -70,10 +93,7 @@ export function translateReportType(rpt: string): string {
 }
 
 export function translateReportTypeZh(rpt: string): string {
-  const parts = rpt
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const parts = splitListItems(rpt);
   if (parts.length > 1) {
     return parts.map((p) => translateReportTypeZh(p)).join('及');
   }
@@ -94,6 +114,10 @@ export function translateReportTypeZh(rpt: string): string {
 }
 
 export function translateUnableReasonZh(reason: string): string {
+  const parts = splitListItems(reason);
+  if (parts.length > 1) {
+    return parts.map((p) => translateUnableReasonZh(p)).join('及');
+  }
   switch (reason.trim()) {
     case 'Link Down':
       return '链路中断 (Link Down)';
@@ -190,51 +214,34 @@ export function parsePeriodDate(periodString: string): string | null {
 export interface FileValidationResult {
   valid: boolean;
   isPdf: boolean;
-  siteMatch: boolean;
-  reportMatch: boolean;
-  dateMatch: boolean;
-  fileDateISO: string | null;
-  periodDateISO: string | null;
-  reportKeyword: string;
+  radarMatch: boolean;
+  expectedRadars: string[];
+  matchedRadars: string[];
 }
 
 export function validateAttachmentFileName(
   fileName: string,
-  siteName: string,
-  reportType: string,
-  periodString: string
+  sensorNum: string
 ): FileValidationResult {
   const lower = fileName.toLowerCase();
+  const compactLower = lower.replace(/[\s_-]+/g, '');
   const isPdf = lower.endsWith('.pdf');
-  const reportKeyword = reportType.trim();
-  const periodDateISO = parsePeriodDate(periodString);
-  const fileDateISO = extractDateFromFileName(fileName);
 
-  const siteTokens = siteName
-    .split(/[,;&]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  const reportTokens = reportKeyword
-    .split(/[,;&]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+  const expectedRadars = splitListItems(sensorNum);
+  const matchedRadars = expectedRadars.filter((tok) => {
+    const tLower = tok.toLowerCase();
+    const tCompact = tLower.replace(/[\s_-]+/g, '');
+    return lower.includes(tLower) || (tCompact.length > 0 && compactLower.includes(tCompact));
+  });
 
-  const siteMatch =
-    siteTokens.length > 0 ? siteTokens.some((tok) => lower.includes(tok)) : false;
-  const reportMatch =
-    reportTokens.length > 0 ? reportTokens.some((tok) => lower.includes(tok)) : false;
-  const dateMatch =
-    periodDateISO !== null && fileDateISO !== null && fileDateISO === periodDateISO;
+  const radarMatch = expectedRadars.length > 0 ? matchedRadars.length > 0 : true;
 
   return {
-    valid: isPdf && siteMatch && reportMatch && dateMatch,
+    valid: isPdf && radarMatch,
     isPdf,
-    siteMatch,
-    reportMatch,
-    dateMatch,
-    fileDateISO,
-    periodDateISO,
-    reportKeyword,
+    radarMatch,
+    expectedRadars,
+    matchedRadars,
   };
 }
 
@@ -257,6 +264,19 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
   const isIndo = language === 'Indonesia';
   const isChinese = language === 'Chinese';
 
+  const enReportType = formatNaturalList(reportType, 'and');
+  const enSensor = formatNaturalList(sensorNum, 'and');
+  const enSite = formatNaturalList(siteName, 'and');
+  const enReason = formatNaturalList(reason, 'and');
+
+  const idReportType = translateReportType(reportType);
+  const idSensor = formatNaturalList(sensorNum, 'dan');
+  const idSite = formatNaturalList(siteName, 'dan');
+  const idReason = formatNaturalList(reason, 'dan');
+
+  const zhSensor = formatNaturalList(sensorNum, 'zh');
+  const zhSite = formatNaturalList(siteName, 'zh');
+
   if (reason.trim()) {
     if (isChinese) {
       const zhType = translateReportTypeZh(reportType);
@@ -265,16 +285,16 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
       const ddmmyyyy = formatPeriodDdmmyyyy(period);
       const subject = `${
         ddmmyyyy ? `${ddmmyyyy}_` : ''
-      }无法生成 ${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+      }无法生成 ${enReportType} of ${enSensor} - ${enSite} period of ${period}`;
 
       const textBody = [
         '尊敬的客户，您好！',
         '',
-        `谨此通知，由于${zhReason}，我们无法生成 ${sensorNum} - ${siteName} ${zhPeriod}的${zhType}。由此带来的不便，敬请谅解，谢谢。`,
+        `谨此通知，由于${zhReason}，我们无法生成 ${zhSensor} - ${zhSite} ${zhPeriod}的${zhType}。由此带来的不便，敬请谅解，谢谢。`,
         '',
         'Dear Customer,',
         '',
-        `We would like to inform you that we are unable to generate the ${reportType} of ${sensorNum} - ${siteName} period of ${period}, due to ${reason}. Thank you.`,
+        `We would like to inform you that we are unable to generate the ${enReportType} of ${enSensor} - ${enSite} period of ${period}, due to ${enReason}. Thank you.`,
         '',
         'Regards,',
         picName,
@@ -282,61 +302,60 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
 
       const htmlBody = `<p>尊敬的客户，您好！</p><p>谨此通知，由于<b>${escapeHtml(
         zhReason
-      )}</b>，我们无法生成 <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
-        siteName
+      )}</b>，我们无法生成 <b>${escapeHtml(zhSensor)}</b> - <b>${escapeHtml(
+        zhSite
       )}</b> <b>${escapeHtml(zhPeriod)}</b>的${escapeHtml(
         zhType
       )}。由此带来的不便，敬请谅解，谢谢。</p><p>Dear Customer,</p><p>We would like to inform you that we are unable to generate the ${escapeHtml(
-        reportType
-      )} of <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
-        siteName
+        enReportType
+      )} of <b>${escapeHtml(enSensor)}</b> - <b>${escapeHtml(
+        enSite
       )}</b> period of <b>${escapeHtml(period)}</b>, due to <b>${escapeHtml(
-        reason
+        enReason
       )}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(picName)}</p>`;
 
       return { subject, htmlBody, textBody };
     }
 
     if (isIndo) {
-      const trType = translateReportType(reportType);
       const trPeriod = translateMonthName(period);
-      const subject = `Tidak Dapat Memproses ${trType} ${sensorNum} - ${siteName} Periode ${trPeriod}`;
+      const subject = `Tidak Dapat Memproses ${idReportType} ${idSensor} - ${idSite} Periode ${trPeriod}`;
       const textBody = [
         'Dengan Hormat,',
         '',
-        `Kami informasikan bahwa ${trType} terhadap analisis data deformasi SSR dan SSR Data Quality Parameter pada ${sensorNum} - ${siteName} periode ${trPeriod} tidak dapat dibuat dikarenakan ${reason}. Kami mohon maaf atas ketidaknyamanannya. Terima kasih.`,
+        `Kami informasikan bahwa ${idReportType} terhadap analisis data deformasi SSR dan SSR Data Quality Parameter pada ${idSensor} - ${idSite} periode ${trPeriod} tidak dapat dibuat dikarenakan ${idReason}. Kami mohon maaf atas ketidaknyamanannya. Terima kasih.`,
         '',
         'Salam,',
         picName,
       ].join('\n');
       const htmlBody = `<p>Dengan Hormat,</p><p>Kami informasikan bahwa ${escapeHtml(
-        trType
+        idReportType
       )} terhadap analisis data deformasi SSR dan SSR Data Quality Parameter pada <b>${escapeHtml(
-        sensorNum
-      )}</b> - <b>${escapeHtml(siteName)}</b> periode <b>${escapeHtml(
+        idSensor
+      )}</b> - <b>${escapeHtml(idSite)}</b> periode <b>${escapeHtml(
         trPeriod
       )}</b> tidak dapat dibuat dikarenakan <b>${escapeHtml(
-        reason
+        idReason
       )}</b>. Kami mohon maaf atas ketidaknyamanannya. Terima kasih.</p><p>Salam,<br>${escapeHtml(
         picName
       )}</p>`;
       return { subject, htmlBody, textBody };
     }
 
-    const subject = `Unable to Generate the ${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+    const subject = `Unable to Generate the ${enReportType} of ${enSensor} - ${enSite} period of ${period}`;
     const textBody = [
       'Dear All,',
       '',
-      `We would like to inform you that we are unable to generate the ${reportType} of ${sensorNum} - ${siteName} period of ${period}, due to ${reason}. Thank you.`,
+      `We would like to inform you that we are unable to generate the ${enReportType} of ${enSensor} - ${enSite} period of ${period}, due to ${enReason}. Thank you.`,
       '',
       'Regards,',
       picName,
     ].join('\n');
     const htmlBody = `<p>Dear All,</p><p>We would like to inform you that we are unable to generate the ${escapeHtml(
-      reportType
-    )} of <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(siteName)}</b> period of <b>${escapeHtml(
+      enReportType
+    )} of <b>${escapeHtml(enSensor)}</b> - <b>${escapeHtml(enSite)}</b> period of <b>${escapeHtml(
       period
-    )}</b>, due to <b>${escapeHtml(reason)}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(
+    )}</b>, due to <b>${escapeHtml(enReason)}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(
       picName
     )}</p>`;
     return { subject, htmlBody, textBody };
@@ -348,29 +367,29 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
     const ddmmyyyy = formatPeriodDdmmyyyy(period);
     const subject = `${
       ddmmyyyy ? `${ddmmyyyy}_` : ''
-    }${zhType} ${sensorNum} - ${siteName} | ${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+    }${zhType} ${zhSensor} - ${zhSite} | ${enReportType} of ${enSensor} - ${enSite} period of ${period}`;
 
     const textBody = [
       '尊敬的客户，您好！',
       '',
-      `请查看附件中的 ${sensorNum} - ${siteName} ${zhPeriod}${zhType}。谢谢`,
+      `请查看附件中的 ${zhSensor} - ${zhSite} ${zhPeriod}${zhType}。谢谢`,
       '',
       'Dear Customer,',
       '',
-      `Please find attached the ${reportType.toLowerCase()} for ${sensorNum} - ${siteName} period ${period}. Thank you.`,
+      `Please find attached the ${enReportType.toLowerCase()} for ${enSensor} - ${enSite} period ${period}. Thank you.`,
       '',
       'Regards,',
       picName,
     ].join('\n');
 
     const htmlBody = `<p>尊敬的客户，您好！</p><p>请查看附件中的 <b>${escapeHtml(
-      sensorNum
-    )}</b> - <b>${escapeHtml(siteName)}</b> <b>${escapeHtml(zhPeriod)}</b>${escapeHtml(
+      zhSensor
+    )}</b> - <b>${escapeHtml(zhSite)}</b> <b>${escapeHtml(zhPeriod)}</b>${escapeHtml(
       zhType
     )}。谢谢</p><p>Dear Customer,</p><p>Please find attached the ${escapeHtml(
-      reportType.toLowerCase()
-    )} for <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(
-      siteName
+      enReportType.toLowerCase()
+    )} for <b>${escapeHtml(enSensor)}</b> - <b>${escapeHtml(
+      enSite
     )}</b> period <b>${escapeHtml(period)}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(
       picName
     )}</p>`;
@@ -379,39 +398,38 @@ export function buildOutlookEmailTemplate(input: EmailComposeInput): {
   }
 
   if (isIndo) {
-    const trType = translateReportType(reportType);
     const trPeriod = translateMonthName(period);
-    const subject = `${trType} ${sensorNum} - ${siteName} periode ${trPeriod}`;
+    const subject = `${idReportType} ${idSensor} - ${idSite} periode ${trPeriod}`;
     const textBody = [
       'Dengan Hormat,',
       '',
-      `Terlampir ${trType} terhadap analisis data deformasi dan SSR Data Quality Parameter pada ${sensorNum} - ${siteName} periode ${trPeriod}. Terima kasih`,
+      `Terlampir ${idReportType} terhadap analisis data deformasi dan SSR Data Quality Parameter pada ${idSensor} - ${idSite} periode ${trPeriod}. Terima kasih`,
       '',
       'Salam,',
       picName,
     ].join('\n');
     const htmlBody = `<p>Dengan Hormat,</p><p>Terlampir ${escapeHtml(
-      trType
+      idReportType
     )} terhadap analisis data deformasi dan SSR Data Quality Parameter pada <b>${escapeHtml(
-      sensorNum
-    )}</b> - <b>${escapeHtml(siteName)}</b> periode <b>${escapeHtml(
+      idSensor
+    )}</b> - <b>${escapeHtml(idSite)}</b> periode <b>${escapeHtml(
       trPeriod
     )}</b>. Terima kasih</p><p>Salam,<br>${escapeHtml(picName)}</p>`;
     return { subject, htmlBody, textBody };
   }
 
-  const subject = `${reportType} of ${sensorNum} - ${siteName} period of ${period}`;
+  const subject = `${enReportType} of ${enSensor} - ${enSite} period of ${period}`;
   const textBody = [
     'Dear All,',
     '',
-    `Please find attached the ${reportType.toLowerCase()} for ${sensorNum} - ${siteName} period ${period}. Thank you.`,
+    `Please find attached the ${enReportType.toLowerCase()} for ${enSensor} - ${enSite} period ${period}. Thank you.`,
     '',
     'Regards,',
     picName,
   ].join('\n');
   const htmlBody = `<p>Dear All,</p><p>Please find attached the ${escapeHtml(
-    reportType.toLowerCase()
-  )} for <b>${escapeHtml(sensorNum)}</b> - <b>${escapeHtml(siteName)}</b> period <b>${escapeHtml(
+    enReportType.toLowerCase()
+  )} for <b>${escapeHtml(enSensor)}</b> - <b>${escapeHtml(enSite)}</b> period <b>${escapeHtml(
     period
   )}</b>. Thank you.</p><p>Regards,<br>${escapeHtml(picName)}</p>`;
   return { subject, htmlBody, textBody };
